@@ -330,8 +330,6 @@ public:
 
   // -- overridden observers of abstract_actor ---------------------------------
 
-  const char* name() const override;
-
   // -- observers --------------------------------------------------------------
 
   /// Returns the number of open connections.

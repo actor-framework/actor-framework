@@ -43,8 +43,6 @@ public:
 
   void on_exit() override;
 
-  const char* name() const override;
-
   behavior_type make_behavior() override;
 
 protected:

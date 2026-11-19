@@ -175,8 +175,6 @@ public:
 
   // -- overridden functions of local_actor ------------------------------------
 
-  const char* name() const override;
-
   bool initialize(scheduler* sched) override;
 
   consume_result consume(mailbox_element_ptr& what) override;

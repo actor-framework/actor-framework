@@ -23,16 +23,13 @@ public:
   static constexpr auto forced_spawn_options = spawn_options::blocking_flag;
 
   explicit impl(actor_config& cfg)
-    : super(cfg.add_flag(abstract_actor::is_scoped_actor_impl_flag)) {
+    : super(cfg.set_default_name("scoped_actor")
+              .add_flag(abstract_actor::is_scoped_actor_impl_flag)) {
     // nop
   }
 
   void act() override {
     detail::critical("act() of scoped_actor impl called");
-  }
-
-  const char* name() const override {
-    return "scoped_actor";
   }
 
   void launch([[maybe_unused]] detail::private_thread* worker,

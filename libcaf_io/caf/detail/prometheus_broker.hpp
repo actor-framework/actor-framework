@@ -27,8 +27,6 @@ public:
 
   ~prometheus_broker() override;
 
-  const char* name() const override;
-
   static bool has_process_metrics() noexcept {
     return telemetry::importer::process::platform_supported();
   }

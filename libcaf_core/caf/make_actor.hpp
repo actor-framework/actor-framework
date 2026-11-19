@@ -40,17 +40,7 @@ public:
       current_actor(prev);
     });
     managed_ = &storage_;
-    auto* ptr = new (&storage_) Actor(cfg, std::forward<Args>(args)...);
-#ifdef CAF_ENABLE_EXCEPTIONS
-    try {
-      ptr->setup_metrics();
-    } catch (...) {
-      ptr->~Actor();
-      throw;
-    }
-#else
-    ptr->setup_metrics();
-#endif
+    new (&storage_) Actor(cfg, std::forward<Args>(args)...);
   }
 
   ~actor_control_block_impl() noexcept override {

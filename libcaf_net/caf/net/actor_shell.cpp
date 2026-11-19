@@ -12,10 +12,6 @@ actor_shell::~actor_shell() {
   // nop
 }
 
-const char* actor_shell::name() const {
-  return "caf.net.actor-shell";
-}
-
 // -- actor_shell_ptr ----------------------------------------------------------
 
 actor_shell_ptr::actor_shell_ptr(strong_actor_ptr ptr) noexcept

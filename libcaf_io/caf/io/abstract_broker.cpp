@@ -343,10 +343,6 @@ scheduler* abstract_broker::pinned_scheduler() const noexcept {
   return backend_;
 }
 
-const char* abstract_broker::name() const {
-  return "user.broker";
-}
-
 void abstract_broker::init_broker() {
   auto lg = log::io::trace("");
   setf(is_initialized_flag);
@@ -356,7 +352,8 @@ void abstract_broker::init_broker() {
     kvp.second->launch();
 }
 
-abstract_broker::abstract_broker(actor_config& cfg) : scheduled_actor(cfg) {
+abstract_broker::abstract_broker(actor_config& cfg)
+  : scheduled_actor(cfg.set_default_name("user.broker")) {
   // nop
 }
 

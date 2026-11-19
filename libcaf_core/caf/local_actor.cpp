@@ -25,16 +25,9 @@ local_actor::local_actor(actor_config& cfg)
   : abstract_actor(cfg.add_flag(is_local_actor_flag)),
     context_(cfg.sched),
     current_element_(nullptr),
-    initial_behavior_fac_(std::move(cfg.init_fun)) {
-  // nop
-}
-
-local_actor::~local_actor() {
-  // nop
-}
-
-void local_actor::setup_metrics() {
-  metrics_ = system().make_actor_metrics(name());
+    initial_behavior_fac_(std::move(cfg.init_fun)),
+    name_(std::move(cfg.set_default_name("user.local-actor").name)),
+    metrics_(system().make_actor_metrics(name_)) {
   if (auto* running_count = metrics_.running_count) {
     running_count->inc();
   }
@@ -93,7 +86,7 @@ void local_actor::send_exit(const strong_actor_ptr& receiver, error reason) {
 }
 
 const char* local_actor::name() const {
-  return "user.local-actor";
+  return name_.c_str();
 }
 
 void local_actor::do_delegate_error() {

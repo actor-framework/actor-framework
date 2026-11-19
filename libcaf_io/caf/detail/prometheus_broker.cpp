@@ -36,7 +36,8 @@ constexpr std::string_view request_ok = "HTTP/1.1 200 OK\r\n"
 } // namespace
 
 prometheus_broker::prometheus_broker(actor_config& cfg)
-  : io::broker(cfg), proc_importer_(system().metrics()) {
+  : io::broker(cfg.set_default_name("caf.system.prometheus-broker")),
+    proc_importer_(system().metrics()) {
   // nop
 }
 
@@ -47,10 +48,6 @@ prometheus_broker::prometheus_broker(actor_config& cfg, io::doorman_ptr ptr)
 
 prometheus_broker::~prometheus_broker() {
   // nop
-}
-
-const char* prometheus_broker::name() const {
-  return "caf.system.prometheus-broker";
 }
 
 behavior prometheus_broker::make_behavior() {

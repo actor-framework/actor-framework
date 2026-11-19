@@ -74,12 +74,6 @@ public:
     return make_mailer<mailer_policy>(this, std::forward<Args>(args)...);
   }
 
-  // -- miscellaneous ----------------------------------------------------------
-
-  void setup_metrics() {
-    // nop; required by `make_actor`
-  }
-
 protected:
   void on_cleanup(const error& reason) override;
 

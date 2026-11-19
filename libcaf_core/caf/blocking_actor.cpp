@@ -49,7 +49,8 @@ bool blocking_actor::accept_one_cond::post() {
 }
 
 blocking_actor::blocking_actor(actor_config& cfg)
-  : super(cfg.add_flag(local_actor::is_blocking_flag)) {
+  : super(cfg.set_default_name("user.blocking-actor")
+            .add_flag(local_actor::is_blocking_flag)) {
   if (auto* factory = cfg.mbox_factory) {
     mailbox_.reset(factory->make(this), caf::adopt_ref);
   } else {
@@ -96,10 +97,6 @@ bool blocking_actor::enqueue(mailbox_element_ptr ptr, scheduler*) {
       CAF_LOG_ACCEPT_EVENT(false);
       return true;
   }
-}
-
-const char* blocking_actor::name() const {
-  return "user.blocking-actor";
 }
 
 namespace {

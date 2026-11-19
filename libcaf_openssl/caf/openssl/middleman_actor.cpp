@@ -230,12 +230,9 @@ public:
 class middleman_actor_impl : public io::middleman_actor_impl {
 public:
   middleman_actor_impl(actor_config& cfg, actor default_broker)
-    : io::middleman_actor_impl(cfg, std::move(default_broker)) {
+    : io::middleman_actor_impl(cfg.set_default_name("openssl::middleman_actor"),
+                               std::move(default_broker)) {
     // nop
-  }
-
-  const char* name() const override {
-    return "openssl::middleman_actor";
   }
 
 protected:

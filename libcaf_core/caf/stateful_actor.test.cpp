@@ -145,10 +145,41 @@ struct named_state {
   static inline const char* name = "testee";
 };
 
+struct view_named_state {
+  static constexpr std::string_view name = std::string_view{"view-name-extra",
+                                                            9};
+};
+
+struct instance_named_state {
+  const char* name = "instance";
+};
+
+struct method_named_state {
+  const char* name() const {
+    return "method";
+  }
+};
+
 } // namespace
 
 TEST("states with static C string names override the default name") {
   test_name<named_state>("testee");
+}
+
+TEST("states with static string view names copy the complete view") {
+  test_name<view_named_state>("view-name");
+}
+
+TEST("non-static names do not override the default") {
+  test_name<instance_named_state>("user.scheduled-actor");
+  test_name<method_named_state>("user.scheduled-actor");
+}
+
+TEST("configured actor names take precedence over state names") {
+  actor_config cfg{no_spawn_options};
+  cfg.name = "configured";
+  auto aut = sys.spawn_class<stateful_actor<named_state>>(cfg);
+  check_eq(std::string_view{deref(aut).name()}, "configured");
 }
 
 namespace {

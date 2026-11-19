@@ -33,6 +33,7 @@
 #include "caf/timespan.hpp"
 
 #include <cstdint>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -65,14 +66,7 @@ public:
 
   explicit local_actor(actor_config& cfg);
 
-  ~local_actor() override;
-
   void on_cleanup(const error&) override;
-
-  // This function performs additional steps to initialize actor-specific
-  // metrics. It calls virtual functions and thus cannot run as part of the
-  // constructor.
-  void setup_metrics();
 
   // -- pure virtual modifiers -------------------------------------------------
 
@@ -134,6 +128,35 @@ public:
     std::bool_constant<spawnable> enabled;
     return eval_opts(Os, system().spawn_functor(enabled, cfg, fun,
                                                 std::forward<Ts>(xs)...));
+  }
+
+  /// Spawns a function-based actor with the given name.
+  template <spawn_options Os = no_spawn_options, class F, class... Ts>
+    requires(!detail::is_actor_from_state<std::decay_t<F>>)
+  auto spawn_named(std::string_view name, F fun, Ts&&... xs) {
+    using impl = infer_impl_from_fun_t<F>;
+    static constexpr bool spawnable = detail::spawnable<F, impl, Ts...>();
+    static_assert(spawnable,
+                  "cannot spawn function-based actor with given arguments");
+    actor_config cfg{Os, context(), this};
+    cfg.name = name;
+    cfg.mbox_factory = system().mailbox_factory();
+    return eval_opts(Os,
+                     system().spawn_functor(std::bool_constant<spawnable>{},
+                                            cfg, fun, std::forward<Ts>(xs)...));
+  }
+
+  /// Spawns an actor from state with the given name.
+  template <spawn_options Options = no_spawn_options, class State,
+            class... Args>
+  typename actor_from_state_t<State>::handle_type
+  spawn_named(std::string_view name, actor_from_state_t<State>,
+              Args&&... args) {
+    actor_config cfg{Options, context(), this};
+    cfg.name = name;
+    cfg.mbox_factory = system().mailbox_factory();
+    return eval_opts(Options, actor_from_state_t<State>::do_spawn(
+                                system(), cfg, std::forward<Args>(args)...));
   }
 
   // -- sending asynchronous messages ------------------------------------------
@@ -279,7 +302,7 @@ public:
     return make_response_promise<response_promise>();
   }
 
-  const char* name() const override;
+  const char* name() const final;
 
   /// Returns the currently defined fail state. If this reason is not
   /// `none` then the actor will terminate with this error after executing
@@ -385,6 +408,10 @@ protected:
 
   /// Factory function for returning initial behavior in function-based actors.
   detail::unique_function<behavior(local_actor*)> initial_behavior_fac_;
+
+  /// The name assigned to this actor. Initialized in the constructor and then
+  /// remains constant.
+  std::string name_;
 
   /// Stores the metrics for this actor.
   telemetry::actor_metrics metrics_;

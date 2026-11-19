@@ -49,7 +49,10 @@ public:
 
   // -- constructors, destructors, and assignment operators --------------------
 
-  using super::super;
+  typed_actor_shell(actor_config& cfg, socket_manager* owner)
+    : super(cfg.set_default_name("caf.net.typed-actor-shell"), owner) {
+    // nop
+  }
 
   // -- state modifiers --------------------------------------------------------
 
@@ -70,12 +73,6 @@ public:
   }
 
   CAF_ADD_DEPRECATED_REQUEST_API
-
-  // -- overridden functions of local_actor ------------------------------------
-
-  const char* name() const override {
-    return "caf.net.typed-actor-shell";
-  }
 };
 
 /// Enables socket managers to communicate with actors using statically typed
@@ -103,7 +100,10 @@ public:
 
   // -- constructors, destructors, and assignment operators --------------------
 
-  using super::super;
+  typed_actor_shell(actor_config& cfg, socket_manager* owner)
+    : super(cfg.set_default_name("caf.net.typed-actor-shell"), owner) {
+    // nop
+  }
 
   // -- state modifiers --------------------------------------------------------
 
@@ -124,12 +124,6 @@ public:
   }
 
   CAF_ADD_DEPRECATED_REQUEST_API
-
-  // -- overridden functions of local_actor ------------------------------------
-
-  const char* name() const override {
-    return "caf.net.typed-actor-shell";
-  }
 };
 
 template <class...>

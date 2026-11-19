@@ -141,7 +141,8 @@ scheduled_actor::batch_forwarder::~batch_forwarder() {
 }
 
 scheduled_actor::scheduled_actor(actor_config& cfg)
-  : super(cfg.add_flag(is_scheduled_actor_flag)),
+  : super(cfg.set_default_name("user.scheduled-actor")
+            .add_flag(is_scheduled_actor_flag)),
     default_handler_(print_and_drop),
     down_handler_(default_down_handler),
     node_down_handler_(default_node_down_handler),
@@ -227,10 +228,6 @@ bool scheduled_actor::enqueue(mailbox_element_ptr ptr, scheduler* sched) {
 }
 
 // -- overridden functions of local_actor --------------------------------------
-
-const char* scheduled_actor::name() const {
-  return "user.scheduled-actor";
-}
 
 bool scheduled_actor::initialize(scheduler* ctx) {
 #ifdef CAF_ENABLE_RTTI

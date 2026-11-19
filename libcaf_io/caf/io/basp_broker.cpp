@@ -53,7 +53,7 @@ namespace caf::io {
 // -- constructors, destructors, and assignment operators ----------------------
 
 basp_broker::basp_broker(actor_config& cfg)
-  : super(cfg),
+  : super(cfg.set_default_name("caf.system.basp-broker")),
     basp::instance::callee(super::system(),
                            static_cast<proxy_registry::backend&>(*this)),
     current_context(nullptr) {
@@ -90,10 +90,6 @@ void basp_broker::on_exit() {
   monitored_actors.clear();
   proxies().clear();
   instance.~instance();
-}
-
-const char* basp_broker::name() const {
-  return "caf.system.basp-broker";
 }
 
 behavior basp_broker::make_behavior() {

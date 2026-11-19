@@ -36,6 +36,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace caf::net {
@@ -47,6 +48,12 @@ class abstract_actor_shell;
 namespace caf::detail {
 
 class asynchronous_logger;
+
+template <class T>
+inline constexpr bool is_actor_from_state = false;
+
+template <class State>
+inline constexpr bool is_actor_from_state<actor_from_state_t<State>> = true;
 
 struct printer_actor_state;
 
@@ -377,6 +384,36 @@ public:
     cfg.mbox_factory = mailbox_factory();
     return spawn_functor(std::bool_constant<spawnable>{}, cfg, fun,
                          std::forward<Ts>(xs)...);
+  }
+
+  /// Returns a new function-based actor with the given name.
+  template <spawn_options Os = no_spawn_options, class F, class... Ts>
+    requires(is_unbound(Os) && !detail::is_actor_from_state<std::decay_t<F>>)
+  auto spawn_named(std::string_view name, F fun, Ts&&... xs) {
+    using impl = infer_impl_from_fun_t<F>;
+    check_invariants<impl>();
+    static constexpr bool spawnable = detail::spawnable<F, impl, Ts...>();
+    static_assert(spawnable,
+                  "cannot spawn function-based actor with given arguments");
+    actor_config cfg{Os};
+    cfg.name = name;
+    cfg.mbox_factory = mailbox_factory();
+    return spawn_functor(std::bool_constant<spawnable>{}, cfg, fun,
+                         std::forward<Ts>(xs)...);
+  }
+
+  /// Returns a new actor from state with the given name.
+  template <spawn_options Options = no_spawn_options, class State,
+            class... Args>
+    requires(is_unbound(Options))
+  typename actor_from_state_t<State>::handle_type
+  spawn_named(std::string_view name, actor_from_state_t<State>,
+              Args&&... args) {
+    actor_config cfg{Options, &scheduler(), nullptr};
+    cfg.name = name;
+    cfg.mbox_factory = mailbox_factory();
+    return actor_from_state_t<State>::do_spawn(*this, cfg,
+                                               std::forward<Args>(args)...);
   }
 
   /// Returns a new stateful actor.

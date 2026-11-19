@@ -8,12 +8,6 @@
 
 namespace caf {
 
-actor_config::actor_config(spawn_options options, scheduler* sptr,
-                           local_actor* aptr)
-  : sched(sptr), parent(aptr), flags(static_cast<int>(options)) {
-  // nop
-}
-
 std::string to_string(const actor_config& x) {
   std::string result = "actor_config(";
   auto add = [&](int flag, const char* name) {

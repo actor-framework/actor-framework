@@ -51,8 +51,6 @@ public:
 
   void on_exit() override;
 
-  const char* name() const override;
-
   behavior make_behavior() override;
 
   proxy_registry* proxy_registry_ptr() override;

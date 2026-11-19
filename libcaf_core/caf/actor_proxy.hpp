@@ -23,10 +23,6 @@ public:
 
   /// Invokes cleanup code.
   virtual void kill_proxy(scheduler* sched, error reason) = 0;
-
-  void setup_metrics() {
-    // nop
-  }
 };
 
 } // namespace caf

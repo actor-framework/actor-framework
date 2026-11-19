@@ -27,7 +27,8 @@ namespace caf::io {
 
 middleman_actor_impl::middleman_actor_impl(actor_config& cfg,
                                            actor default_broker)
-  : middleman_actor::base(cfg), broker_(std::move(default_broker)) {
+  : middleman_actor::base(cfg.set_default_name("caf.system.middleman-actor")),
+    broker_(std::move(default_broker)) {
   // nop
 }
 
@@ -39,10 +40,6 @@ void middleman_actor_impl::on_exit() {
     for (auto& promise : kvp.second)
       promise.deliver(make_error(sec::cannot_connect_to_node));
   pending_.clear();
-}
-
-const char* middleman_actor_impl::name() const {
-  return "caf.system.middleman-actor";
 }
 
 auto middleman_actor_impl::make_behavior() -> behavior_type {

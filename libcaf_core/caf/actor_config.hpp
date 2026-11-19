@@ -10,6 +10,7 @@
 #include "caf/spawn_options.hpp"
 
 #include <string>
+#include <string_view>
 
 namespace caf {
 
@@ -22,10 +23,11 @@ public:
 
   // -- constructors, destructors, and assignment operators --------------------
 
-  explicit actor_config(spawn_options options, scheduler* sched = nullptr,
-                        local_actor* parent = nullptr);
-
-  // -- member variables -------------------------------------------------------
+  explicit actor_config(spawn_options options, scheduler* sched_ptr = nullptr,
+                        local_actor* parent_ptr = nullptr) noexcept
+    : sched(sched_ptr), parent(parent_ptr), flags(static_cast<int>(options)) {
+    // nop
+  }
 
   actor_control_block* ctrl = nullptr;
   scheduler* sched;
@@ -34,7 +36,18 @@ public:
   detail::unique_function<behavior(local_actor*)> init_fun;
   detail::mailbox_factory* mbox_factory = nullptr;
 
-  // -- properties -------------------------------------------------------------
+  /// Name assigned to the actor. An empty name selects the default.
+  /// -> could be a string_view, allowing the actor to use something else than
+  ///    std::string to store the user-provided name (e.g. inline buffer).
+  std::string name;
+
+  /// Overrides `name` if it has not been set yet.
+  actor_config& set_default_name(std::string_view x) {
+    if (name.empty()) {
+      name = x;
+    }
+    return *this;
+  }
 
   actor_config& add_flag(int x) {
     flags |= x;

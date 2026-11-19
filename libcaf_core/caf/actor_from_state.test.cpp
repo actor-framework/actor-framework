@@ -22,6 +22,8 @@ behavior dummy_impl() {
 }
 
 struct cell_state {
+  static constexpr std::string_view name = "default-cell";
+
   cell_state() = default;
 
   explicit cell_state(int init) : value(init) {
@@ -61,6 +63,52 @@ struct typed_cell_state {
 } // namespace
 
 WITH_FIXTURE(test::fixture::deterministic) {
+
+TEST("named spawns set names and forward actor arguments") {
+  auto dummy = sys.spawn(dummy_impl);
+  auto check_name = [this](const auto& hdl, std::string_view expected) {
+    auto* ptr = actor_cast<abstract_actor*>(hdl);
+    check_eq(std::string_view{ptr->name()}, expected);
+  };
+  auto fun = [](event_based_actor*, int value) -> behavior {
+    return {[value](get_atom) { return value; }};
+  };
+  SECTION("actor system spawns a function") {
+    auto uut = sys.spawn_named("function", fun, 42);
+    check_name(uut, "function");
+    inject().with(get_atom_v).from(dummy).to(uut);
+    expect<int>().with(42).from(uut).to(dummy);
+  }
+  SECTION("actor system spawns from state") {
+    auto uut = sys.spawn_named(std::string_view{"cell-extra", 4},
+                               actor_from_state<cell_state>, 42);
+    check_name(uut, "cell");
+    inject().with(get_atom_v).from(dummy).to(uut);
+    expect<int>().with(42).from(uut).to(dummy);
+  }
+  SECTION("actor system spawns from typed state") {
+    auto uut = sys.spawn_named("typed", actor_from_state<typed_cell_state>, 42);
+    static_assert(std::is_same_v<decltype(uut), typed_cell_actor>);
+    check_name(uut, "typed");
+    inject().with(get_atom_v).from(dummy).to(uut);
+    expect<int>().with(42).from(uut).to(dummy);
+  }
+  SECTION("parent spawns a function") {
+    auto [parent, run_parent] = sys.spawn_inactive();
+    auto uut = parent->spawn_named("child-function", fun, 42);
+    check_name(uut, "child-function");
+    inject().with(get_atom_v).from(dummy).to(uut);
+    expect<int>().with(42).from(uut).to(dummy);
+  }
+  SECTION("parent spawns linked state") {
+    auto [parent, run_parent] = sys.spawn_inactive();
+    auto uut = parent->spawn_named<linked>("child-cell",
+                                           actor_from_state<cell_state>, 42);
+    check_name(uut, "child-cell");
+    run_parent();
+    expect<exit_msg>().to(uut);
+  }
+}
 
 TEST("a default-constructed cell has value 0") {
   auto dummy = sys.spawn(dummy_impl);

@@ -187,8 +187,6 @@ public:
 
   // -- overridden functions of local_actor ------------------------------------
 
-  const char* name() const override;
-
   bool initialize(scheduler* ctx) override;
 
   bool launch_delayed() final;

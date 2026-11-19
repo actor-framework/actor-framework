@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "caf/actor_config.hpp"
 #include "caf/detail/concepts.hpp"
 #include "caf/fwd.hpp"
 #include "caf/sec.hpp"
@@ -45,7 +46,8 @@ public:
   using super = detail::stateful_actor_base_t<State, Base>;
 
   template <class... Ts>
-  explicit stateful_actor(actor_config& cfg, Ts&&... xs) : super(cfg) {
+  explicit stateful_actor(actor_config& cfg, Ts&&... xs)
+    : super(init_name(cfg)) {
     static constexpr bool constructible_without_this
       = std::is_constructible_v<State, Ts&&...>;
     if constexpr (constructible_without_this)
@@ -65,24 +67,23 @@ public:
     state_.~State();
   }
 
-  const char* name() const override {
-    if constexpr (detail::has_name<State>) {
-      if constexpr (!std::is_member_pointer<decltype(&State::name)>::value) {
-        if constexpr (std::is_convertible<decltype(State::name),
-                                          const char*>::value) {
-          return State::name;
-        }
-      }
-    }
-    return Base::name();
-  }
-
   /// Returns a reference to the actor's state.
   State& state() {
     return state_;
   }
 
 private:
+  static actor_config& init_name(actor_config& cfg) {
+    if constexpr (requires { &State::name; }) {
+      if constexpr (!std::is_member_pointer_v<decltype(&State::name)>) {
+        if constexpr (std::is_convertible_v<decltype(State::name),
+                                            std::string_view>)
+          cfg.set_default_name(std::string_view{State::name});
+      }
+    }
+    return cfg;
+  }
+
   union {
     /// The actor's state. This member lives inside a union since its lifetime
     /// ends when the actor terminates while the actual actor object lives until
