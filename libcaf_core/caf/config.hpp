@@ -64,8 +64,6 @@
 #  define CAF_PUSH_INVALID_OFFSETOF_WARNING                                    \
     _Pragma("clang diagnostic push")                                           \
     _Pragma("clang diagnostic ignored \"-Winvalid-offsetof\"")
-#  define CAF_PUSH_STRINGOP_OVERREAD_WARNING                                   \
-    _Pragma("clang diagnostic push")
 #  if __has_warning("-Wc2y-extensions")
 #    define CAF_PUSH_C2Y_EXTENSIONS_WARNING                                    \
        _Pragma("clang diagnostic push")                                        \
@@ -101,13 +99,8 @@
 #  define CAF_PUSH_INVALID_OFFSETOF_WARNING                                    \
     _Pragma("GCC diagnostic push")                                             \
     _Pragma("GCC diagnostic ignored \"-Winvalid-offsetof\"")
-#if __GNUC__ < 11
-#  define CAF_PUSH_STRINGOP_OVERREAD_WARNING                                   \
-    _Pragma("GCC diagnostic push")
-#else
-#  define CAF_PUSH_STRINGOP_OVERREAD_WARNING                                   \
-    _Pragma("GCC diagnostic push")                                             \
-    _Pragma("GCC diagnostic ignored \"-Wstringop-overread\"")
+#if __GNUC__ < 13
+#  define CAF_GCC_RESTRICT_FALSE_POSITIVE
 #endif
 #  define CAF_PUSH_C2Y_EXTENSIONS_WARNING
 #  define CAF_POP_C2Y_EXTENSIONS_WARNING
@@ -128,8 +121,6 @@
     __pragma(warning(push))                                                    \
     __pragma(warning(disable: 4996))
 #  define CAF_PUSH_INVALID_OFFSETOF_WARNING                                    \
-    __pragma(warning(push))
-#  define CAF_PUSH_STRINGOP_OVERREAD_WARNING                                   \
     __pragma(warning(push))
 #  define CAF_PUSH_C2Y_EXTENSIONS_WARNING
 #  define CAF_POP_C2Y_EXTENSIONS_WARNING

@@ -243,7 +243,15 @@ void print(Buffer& buf, std::chrono::duration<Rep, Period> x) {
     if (converted.count() < 1)
       return false;
     print(buf, converted.count());
+#ifdef CAF_GCC_RESTRICT_FALSE_POSITIVE
+    // Note: GCC 12 has a false positive for -Wrestrict when using buf.insert
+    //       here. We work around the diagnostic by using push_back instead.
+    for (auto ch : suffix) {
+      buf.push_back(ch);
+    }
+#else
     buf.insert(buf.end(), suffix.begin(), suffix.end());
+#endif
     return true;
   };
   namespace sc = std::chrono;
