@@ -12,14 +12,16 @@
 namespace caf::test {
 
 /// A memory resource that tracks all allocations and deallocations.
-class CAF_TEST_EXPORT tracking_resource : public std::pmr::memory_resource {
+class CAF_TEST_EXPORT tracking_memory_resource
+  : public std::pmr::memory_resource {
 public:
   /// Creates a tracking resource that forwards allocations to
   /// `std::pmr::new_delete_resource()`.
-  tracking_resource() noexcept = default;
+  tracking_memory_resource() noexcept = default;
 
   /// Creates a tracking resource that forwards allocations to `upstream`.
-  explicit tracking_resource(std::pmr::memory_resource& upstream) noexcept
+  explicit tracking_memory_resource(
+    std::pmr::memory_resource& upstream) noexcept
     : upstream_(&upstream) {
     // nop
   }

@@ -59,12 +59,13 @@ public:
 
   /// Returns the configured memory resource.
   [[nodiscard]] constexpr std::pmr::memory_resource& resource() const noexcept {
-    return *resource_;
+    return resource_ ? *resource_ : *std::pmr::get_default_resource();
   }
 
   /// Changes the configured memory resource.
-  inspector_config& resource(std::pmr::memory_resource* ptr) noexcept {
-    resource_ = ptr ? ptr : std::pmr::get_default_resource();
+  constexpr inspector_config&
+  resource(std::pmr::memory_resource* ptr) noexcept {
+    resource_ = ptr;
     return *this;
   }
 
@@ -72,7 +73,7 @@ private:
   caf::actor_handle_codec* codec_ = nullptr;
   const type_id_mapper* mapper_ = nullptr;
   object_type_encoding encoding_ = object_type_encoding::default_mode;
-  std::pmr::memory_resource* resource_ = std::pmr::get_default_resource();
+  std::pmr::memory_resource* resource_ = nullptr;
 };
 
 } // namespace caf
