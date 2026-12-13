@@ -258,6 +258,7 @@ caf_add_component(
     caf/flow/op/defer.test.cpp
     caf/flow/op/empty.test.cpp
     caf/flow/op/fail.test.cpp
+    caf/flow/op/group_by.test.cpp
     caf/flow/op/interval.cpp
     caf/flow/op/interval.test.cpp
     caf/flow/op/mcast.test.cpp
