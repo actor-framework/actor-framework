@@ -51,7 +51,6 @@ Convenience options:
 Flags (use --enable-<name> to activate and --disable-<name> to deactivate):
 
   cpack                     build with CPack package description [OFF]
-  curl-examples             build examples with libcurl [OFF]
   examples                  build small programs showcasing CAF features [ON]
   export-compile-commands   write JSON compile commands database [ON]
   io-module                 build networking I/O module [ON]
@@ -98,7 +97,6 @@ set_build_flag() {
   FlagName=''
   case "$1" in
     cpack)                   FlagName='CAF_ENABLE_CPACK' ;;
-    curl-examples)           FlagName='CAF_ENABLE_CURL_EXAMPLES' ;;
     examples)                FlagName='CAF_ENABLE_EXAMPLES' ;;
     exceptions)              FlagName='CAF_ENABLE_EXCEPTIONS' ;;
     export-compile-commands) FlagName='CMAKE_EXPORT_COMPILE_COMMANDS' ;;
