@@ -372,6 +372,48 @@ TEST("a promise and its mail proxy share completion state") {
   }
 }
 
+TEST("completed promises do not keep actors alive") {
+  auto promise = std::make_shared<response_promise>();
+  auto client = sys.spawn([] { return behavior{[](int) {}, [](error&) {}}; });
+  auto worker = sys.spawn(adder);
+  auto dispatcher = sys.spawn([promise, worker](event_based_actor* self) {
+    return behavior{[promise, worker, self](int mode) {
+      *promise = self->make_response_promise();
+      if (mode == 0)
+        return promise->mail(3, 4).delegate(worker);
+      if (mode == 1)
+        return promise->mail(3, 4).delegate(actor{});
+      auto copy = *promise;
+      copy.deliver(42);
+      return delegated<message>{};
+    }};
+  });
+  auto weak_dispatcher = actor_cast<weak_actor_ptr>(dispatcher);
+  auto weak_client = actor_cast<weak_actor_ptr>(client);
+  SECTION("delegation") {
+    inject().with(0).from(client).to(dispatcher);
+    expect<int, int>().with(3, 4).from(client).to(worker);
+    expect<int>().with(7).from(worker).to(client);
+  }
+  SECTION("invalid delegation") {
+    inject().with(1).from(client).to(dispatcher);
+    expect<error>()
+      .with(make_error(sec::invalid_delegate))
+      .from(dispatcher)
+      .to(client);
+  }
+  SECTION("delivery through a copy") {
+    inject().with(2).from(client).to(dispatcher);
+    expect<int>().with(42).from(dispatcher).to(client);
+  }
+  check(!promise->pending());
+  dispatcher = nullptr;
+  client = nullptr;
+  check_eq(weak_dispatcher.ctrl()->strong_reference_count(), 0u);
+  check_eq(weak_client.ctrl()->strong_reference_count(), 0u);
+  *promise = {};
+}
+
 } // WITH_FIXTURE(test::fixture::deterministic)
 
 TEST("GH - 1306 regression") {

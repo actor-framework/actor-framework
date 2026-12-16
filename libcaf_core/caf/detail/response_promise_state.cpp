@@ -29,6 +29,8 @@ response_promise_state::~response_promise_state() {
 
 void response_promise_state::cancel() {
   id.mark_as_answered();
+  source.reset();
+  self.reset();
 }
 
 void response_promise_state::deliver_impl(message msg) {
