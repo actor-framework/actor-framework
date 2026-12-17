@@ -69,14 +69,6 @@ if(TARGET CAF::io)
   add_io_example(remoting stateful_remote_spawn)
   add_io_example(remoting distributed_calculator)
 
-  if(CAF_ENABLE_CURL_EXAMPLES)
-    find_package(CURL REQUIRED)
-    add_executable(curl_fuse curl/curl_fuse.cpp)
-    include_directories(${CURL_INCLUDE_DIRS})
-    target_link_libraries(curl_fuse ${CURL_LIBRARY} CAF::io CAF::internal)
-    add_dependencies(curl_fuse all_examples)
-  endif()
-
 endif()
 
 if(TARGET CAF::net)
@@ -91,6 +83,7 @@ else()
 endif()
 
 add_net_example(http client)
+add_net_example(http fuse)
 add_net_example(http multipart-reader)
 add_net_example(http multipart-writer)
 add_net_example(http rest)
