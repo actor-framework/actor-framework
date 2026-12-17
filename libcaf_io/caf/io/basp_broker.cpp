@@ -168,7 +168,12 @@ behavior basp_broker::make_behavior() {
       if (!instance.dispatch(context(), src, dest->node(), dest->id(), 0, mid,
                              msg)
           && mid.is_request()) {
-        detail::sync_request_bouncer srb{exit_reason::remote_link_unreachable};
+        // A live route means the message was dropped locally (too large or
+        // unserializable); otherwise the peer is unreachable.
+        auto reason = instance.lookup(dest->node())
+                        ? error{sec::serializing_basp_payload_failed}
+                        : error{exit_reason::remote_link_unreachable};
+        detail::sync_request_bouncer srb{std::move(reason)};
         srb(src, mid);
       }
     },
@@ -187,7 +192,12 @@ behavior basp_broker::make_behavior() {
       if (!instance.dispatch(context(), sender, dest_node, dest_id,
                              basp::header::named_receiver_flag, cme->mid,
                              msg)) {
-        detail::sync_request_bouncer srb{exit_reason::remote_link_unreachable};
+        // A live route means the message was dropped locally; otherwise the
+        // peer is unreachable. sync_request_bouncer ignores response ids.
+        auto reason = instance.lookup(dest_node)
+                        ? error{sec::serializing_basp_payload_failed}
+                        : error{exit_reason::remote_link_unreachable};
+        detail::sync_request_bouncer srb{std::move(reason)};
         srb(sender, cme->mid);
       }
       return delegated<message>();
@@ -262,8 +272,12 @@ behavior basp_broker::make_behavior() {
     [this](const new_connection_msg& msg) {
       auto lg = log::io::trace("msg.handle = {}", msg.handle);
       auto& bi = instance;
-      bi.write_server_handshake(context(), get_buffer(msg.handle),
-                                local_port(msg.source));
+      if (!bi.write_server_handshake(context(), get_buffer(msg.handle),
+                                     local_port(msg.source))) {
+        log::io::error("failed to write server handshake; closing connection");
+        close(msg.handle);
+        return;
+      }
       flush(msg.handle);
       configure_read(msg.handle, receive_policy::exactly(basp::header_size));
     },
@@ -323,7 +337,15 @@ behavior basp_broker::make_behavior() {
         system().registry().put(whom->id(), whom);
       instance.add_published_actor(port, whom, std::move(sigs));
       set_context(hdl);
-      instance.write_server_handshake(context(), get_buffer(hdl), port);
+      if (!instance.write_server_handshake(context(), get_buffer(hdl), port)) {
+        log::io::error("failed to write server handshake; closing connection");
+        // The scribe was already given a context, so erase it (and notify any
+        // pending callback) via connection_cleanup; closing the scribe does
+        // not deliver connection_closed_msg.
+        connection_cleanup(hdl, sec::runtime_error);
+        close(hdl);
+        return;
+      }
       flush(hdl);
       configure_read(hdl, receive_policy::exactly(basp::header_size));
     },
@@ -342,7 +364,15 @@ behavior basp_broker::make_behavior() {
       // await server handshake
       configure_read(hdl, receive_policy::exactly(basp::header_size));
       // send client handshake
-      instance.write_client_handshake(context(), get_buffer(hdl));
+      if (!instance.write_client_handshake(context(), get_buffer(hdl))) {
+        log::io::error("failed to write client handshake; closing connection");
+        // connection_cleanup fulfills the pending connect promise stored in the
+        // context and erases it; closing the scribe directly would not trigger
+        // connection_closed_msg, leaking the context and its response promise.
+        connection_cleanup(hdl, sec::runtime_error);
+        close(hdl);
+        return;
+      }
       flush(hdl);
     },
     [this](delete_atom, const node_id& nid, actor_id aid) {

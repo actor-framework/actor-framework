@@ -22,6 +22,11 @@ namespace caf::io::basp {
 constexpr size_t header_size = sizeof(actor_id) * 2 + sizeof(uint32_t) * 2
                                + sizeof(uint64_t);
 
+/// Largest payload accepted for a single incoming BASP message. Bigger
+/// payloads are refused before a receive buffer is allocated, in line with the
+/// length-prefix framing limit in caf-net.
+constexpr uint32_t max_payload_size = 64 * 1024 * 1024;
+
 /// The header of a Binary Actor System Protocol (BASP) message. A BASP header
 /// consists of a routing part, i.e., source and destination, as well as an
 /// operation and operation data. Several message types consist of only a

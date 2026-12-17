@@ -183,6 +183,12 @@ is based on [Keep a Changelog](https://keepachangelog.com).
 
 ### Fixed
 
+- Fixed a potential denial of service in the `caf::io` BASP protocol. A remote
+  peer could advertise an oversized payload in a BASP header and make the
+  receiver allocate an arbitrarily large receive buffer (up to 4 GiB) from a
+  single, pre-authentication header. BASP now rejects headers whose payload
+  exceeds the maximum payload size (64 MiB) before allocating, matching the
+  limit already enforced by the length-prefix framing in `caf::net`.
 - Make `caf::flow::subscription::request(0)` a guaranteed no-op and document
   demand overflow preconditions (#2471).
 - Errors that arise during the `with` DSL setup of servers and clients now
