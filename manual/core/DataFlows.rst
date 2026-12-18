@@ -263,6 +263,49 @@ operator optionally takes an unsigned integer argument as second parameter.
 
 .. image:: op/flat_map.svg
 
+Group By
+++++++++
+
+The ``group_by`` operator publishes a pair for each declared key, in the
+order given. Each pair contains the key and a single-subscriber observable.
+The keys must be distinct and the list must be nonempty.
+
+.. code-block:: C++
+
+   auto groups = source.group_by([](int x) { return x % 2; }, {0, 1});
+   groups.for_each([](const auto& entry) {
+     auto [key, items] = entry.data();
+     items.for_each([key](int x) {
+       std::cout << "Group " << key << " received " << x << '\n';
+     });
+   });
+
+For nonnegative integers, the example publishes the even group first,
+regardless of the input order. Publishing groups does not request items
+from the source. Each child receives only items that arrive after it
+subscribes.
+
+Suppose both children subscribe and only the odd child requests an item.
+If the source produces ``2, 4, 3``, the even child buffers ``2, 4`` and
+the odd child receives ``3``. The even child can now request one item and
+receive ``2`` without pulling from the source. If it then requests two
+items, it receives ``4`` and waits for the next even number.
+
+The operator requests one source item at a time while any child needs
+more items than it has buffered.
+
+An optional third argument limits the number of buffered items per child.
+It defaults to ``defaults::flow::buffer_size``. A zero limit, an empty key
+list or duplicate keys fail with ``sec::invalid_argument``. An undeclared
+key fails the flow with ``sec::no_such_key``. Exceeding the buffer limit
+fails it with ``sec::backpressure_overflow``. Both routing errors discard
+buffered items.
+
+The group stream stays open until the source terminates and all declared
+groups have been published. Subscribed children drain their buffers before
+reporting source completion or failure. Canceling a child closes its key.
+Canceling all children or the subscription to ``groups`` stops the source.
+
 Head and Tail
 +++++++++++++
 

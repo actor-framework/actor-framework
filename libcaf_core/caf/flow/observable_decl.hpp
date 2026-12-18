@@ -25,6 +25,11 @@
 
 namespace caf::flow {
 
+/// The value type of keys returned by a group_by selector.
+template <class KeySelector, class T>
+using group_by_key_t
+  = std::decay_t<std::invoke_result_t<KeySelector&, const T&>>;
+
 /// Represents a potentially unbound sequence of values.
 template <class T>
 class observable {
@@ -295,6 +300,21 @@ public:
   auto zip_with(F fn, T0 input0, Ts... inputs);
 
   // -- splitting --------------------------------------------------------------
+
+  /// Emits a single-subscriber observable for each key in declaration order.
+  /// Only subscribed groups receive items. Canceling the group stream stops
+  /// the source. An undeclared key fails the flow with `sec::no_such_key`.
+  /// @param key_selector Selects the destination key for each item.
+  /// @param keys Nonempty list of distinct keys.
+  /// @param max_buffered_per_group Maximum queued items per subscribed group.
+  /// @note Invalid arguments fail with `sec::invalid_argument`. Exceeding the
+  /// buffer limit fails the flow with `sec::backpressure_overflow`.
+  /// @note Keys are copied. Keep the backing storage of views alive and
+  /// unchanged while the group or key is in use.
+  template <class KeySelector>
+  auto group_by(KeySelector key_selector,
+                std::vector<group_by_key_t<KeySelector, T>> keys,
+                size_t max_buffered_per_group = defaults::flow::buffer_size);
 
   /// Takes @p prefix_size elements from this observable and emits it in a tuple
   /// containing an observable for the remaining elements as the second value.
