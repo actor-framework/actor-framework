@@ -87,3 +87,15 @@ TEST("heartbeat messages must be all-zero except for the message type") {
   header bad4{message_type::heartbeat, 0, 0, 0, 0, 1};
   check(!valid(bad4));
 }
+
+TEST("headers advertising an oversized payload are rejected") {
+  header at_limit{message_type::direct_message, 0, max_payload_size, 0, 0, 42};
+  check(valid(at_limit));
+  header above_limit{
+    message_type::direct_message, 0, max_payload_size + 1, 0, 0, 42};
+  check(!valid(above_limit));
+  // handshakes are checked before authentication, so bound them too
+  header handshake{
+    message_type::client_handshake, 0, 0xFFFFFFFF, version, 0, 0};
+  check(!valid(handshake));
+}
