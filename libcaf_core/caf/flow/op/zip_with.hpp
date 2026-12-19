@@ -95,7 +95,7 @@ public:
     if (out_ && n > 0) {
       auto available = std::numeric_limits<size_t>::max() - demand_;
       demand_ += std::min(n, available);
-      for_each_input([this](auto, auto& input) { request_input(input); });
+      for_each_input([this](auto, auto& input) { this->request_input(input); });
     }
   }
 
