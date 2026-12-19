@@ -39,10 +39,6 @@ public:
     pending += n;
   }
 
-  void start() {
-    out_.on_subscribe(flow::subscription{intrusive_ptr{this, add_ref}});
-  }
-
   void push(int value,
             const std::source_location& loc = std::source_location::current()) {
     auto& ctx = test::runnable::current();
@@ -84,9 +80,8 @@ public:
   }
 
   disposable subscribe(flow::observer<int> out) override {
-    sub = parent()->add_child(std::in_place_type<recording_sub>,
-                              std::move(out));
-    sub->start();
+    sub = parent()->add_child(std::in_place_type<recording_sub>, out);
+    out.on_subscribe(flow::subscription{sub});
     return sub->as_disposable();
   }
 
@@ -95,24 +90,6 @@ public:
   }
 
   intrusive_ptr<recording_sub> sub;
-};
-
-class recording_observer : public test::fixture::flow::passive_observer<int> {
-public:
-  using passive_observer::passive_observer;
-
-  void on_complete() override {
-    ++completions;
-    passive_observer::on_complete();
-  }
-
-  void on_error(const error& reason) override {
-    ++errors;
-    passive_observer::on_error(reason);
-  }
-
-  size_t completions = 0;
-  size_t errors = 0;
 };
 
 struct fixture : test::fixture::flow {
@@ -260,7 +237,7 @@ TEST("zip_with does not request more from a terminated input") {
   }
   auto source = make_input();
   auto peer = make_input();
-  auto snk = coordinator()->add_child(std::in_place_type<recording_observer>);
+  auto snk = make_passive_observer<int>();
   auto add = [](int x, int y) { return x + y; };
   auto values = caf::flow::observable<int>{};
   if (source_first)

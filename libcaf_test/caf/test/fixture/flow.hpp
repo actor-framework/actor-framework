@@ -56,6 +56,7 @@ public:
     }
 
     void on_complete() override {
+      ++completions;
       if (sub) {
         caf::flow::subscription tmp;
         tmp.swap(sub);
@@ -65,6 +66,7 @@ public:
     }
 
     void on_error(const error& what) override {
+      ++errors;
       sub.cancel();
       err = what;
       state = observer_state::aborted;
@@ -139,6 +141,12 @@ public:
 
     /// Represents the current state of this observer.
     observer_state state = observer_state::idle;
+
+    /// Counts calls to `on_complete`.
+    size_t completions = 0;
+
+    /// Counts calls to `on_error`.
+    size_t errors = 0;
 
     /// Stores all items received via `on_next`.
     std::vector<T> buf;
