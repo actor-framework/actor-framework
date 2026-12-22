@@ -10,11 +10,14 @@
 #include "caf/actor_clock.hpp"
 #include "caf/actor_system.hpp"
 #include "caf/detail/actor_system_access.hpp"
-#include "caf/format_to_unexpected.hpp"
+#include "caf/format_to_error.hpp"
 #include "caf/scheduler.hpp"
 #include "caf/sec.hpp"
 
+#include <algorithm>
 #include <optional>
+#include <span>
+#include <string>
 #include <utility>
 
 namespace caf::internal {
@@ -46,22 +49,26 @@ void connect_job::resume(scheduler*, uint64_t) {
       make_error(sec::invalid_argument, "URI must provide a valid hostname"));
     return;
   }
-  auto [plain, ssl] = config_->schemes();
-  auto use_ssl = false;
-  if (endpoint.scheme() == ssl.scheme) {
-    use_ssl = true;
-  } else if (endpoint.scheme() != plain.scheme) {
-    fail(format_to_unexpected(sec::invalid_argument,
-                              "unsupported URI scheme: expected {} or {}",
-                              plain.scheme, ssl.scheme)
-           .error());
+  auto schemes = config_->schemes();
+  auto pos = std::ranges::find_if(schemes, [&](const auto& entry) {
+    return endpoint.scheme() == entry.scheme;
+  });
+  if (pos == schemes.end()) {
+    fail(make_error(sec::invalid_argument, "unsupported URI scheme"));
     return;
   }
   if (auth.port == 0) {
-    auth.port = use_ssl ? ssl.port : plain.port;
+    auth.port = pos->port;
+  }
+  if (auth.port == 0) {
+    fail(format_to_error(sec::invalid_argument,
+                         "port is mandatory: "
+                         "URI scheme {} has no default port",
+                         endpoint.scheme()));
+    return;
   }
   std::optional<net::ssl::context> ctx;
-  if (use_ssl) {
+  if (pos->secure()) {
     auto make_ctx = [this] {
       if (config_->context_factory)
         return (*config_->context_factory)();
@@ -120,11 +127,10 @@ void connect_job::resume(scheduler*, uint64_t) {
       // new_connection() attaches the socket with BIO_NOCLOSE, so it must be
       // closed explicitly here.
       net::close(*maybe_fd);
-      fail(format_to_unexpected(sec::protocol_error,
-                                "unable to set {} for SSL hostname "
-                                "validation",
-                                auth.host_str())
-             .error());
+      fail(format_to_error(sec::protocol_error,
+                           "unable to set {} for SSL hostname "
+                           "validation",
+                           auth.host_str()));
       return;
     }
     handover(std::move(*conn));
