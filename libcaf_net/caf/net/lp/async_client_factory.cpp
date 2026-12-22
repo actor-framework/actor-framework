@@ -117,6 +117,12 @@ private:
 void schedule_connect(const_async_client_config_ptr config,
                       async::consumer_resource<chunk> pull,
                       async::producer_resource<chunk> push) {
+  if (!config) {
+    push.abort(make_error(sec::logic_error,
+                          "unconfigured length-prefix client factory"));
+    pull.cancel();
+    return;
+  }
   if (config->err.valid()) {
     push.abort(config->err);
     pull.cancel();

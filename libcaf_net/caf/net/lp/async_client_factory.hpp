@@ -27,7 +27,7 @@ namespace caf::net::lp {
 /// @warning the `async_client_factory` object stores a reference to the
 ///          `actor_system` that was used to create it. Ensure that the
 ///          `actor_system` outlives this object.
-class CAF_NET_EXPORT async_client_factory {
+class CAF_NET_EXPORT async_client_factory final {
 public:
   friend class async_client_factory_builder;
 
@@ -66,7 +66,7 @@ private:
 };
 
 /// Builder for configuring a new `async_client_factory`.
-class CAF_NET_EXPORT async_client_factory_builder {
+class CAF_NET_EXPORT async_client_factory_builder final {
 public:
   async_client_factory_builder() = delete;
 
@@ -94,6 +94,8 @@ public:
   /// Sets the optional SSL context factory used to lazily create the SSL
   /// context when needed by the client.
   /// @param factory The factory that creates the SSL context for encryption.
+  ///                May be called concurrently, i.e., the callback must be
+  ///                thread-safe.
   /// @returns `std::move(*this)` for further chaining.
   template <class F>
   [[nodiscard]] async_client_factory_builder&& context(F factory) && {

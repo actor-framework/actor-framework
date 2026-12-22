@@ -70,6 +70,32 @@ private:
 
 } // namespace
 
+TEST("an unconfigured async client factory reports an error") {
+  auto factory = lp::async_client_factory{};
+  auto [pull, push] = factory.start();
+  auto in = async::make_blocking_consumer(std::move(pull));
+  require(in.has_value());
+  lp::frame received;
+  check_eq(in->pull(async::prioritize_errors, received, 2s),
+           async::read_result::abort);
+  check_eq(in->abort_reason(), sec::logic_error);
+  check(push.canceled());
+}
+
+TEST("an unconfigured async client factory rejects user-provided buffers") {
+  auto factory = lp::async_client_factory{};
+  auto [s2a_pull, s2a_push] = make_spsc_buffer_resource<lp::frame>();
+  auto [a2s_pull, a2s_push] = make_spsc_buffer_resource<lp::frame>();
+  factory.start(std::move(a2s_pull), std::move(s2a_push));
+  auto in = async::make_blocking_consumer(std::move(s2a_pull));
+  require(in.has_value());
+  lp::frame received;
+  check_eq(in->pull(async::prioritize_errors, received, 2s),
+           async::read_result::abort);
+  check_eq(in->abort_reason(), sec::logic_error);
+  check(a2s_push.canceled());
+}
+
 WITH_FIXTURE(fixture) {
 
 TEST("with_v2 connects asynchronously without blocking the caller") {

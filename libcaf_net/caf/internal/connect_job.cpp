@@ -10,7 +10,7 @@
 #include "caf/actor_clock.hpp"
 #include "caf/actor_system.hpp"
 #include "caf/detail/actor_system_access.hpp"
-#include "caf/format_to_unexpected.hpp"
+#include "caf/format_to_error.hpp"
 #include "caf/scheduler.hpp"
 #include "caf/sec.hpp"
 
@@ -61,11 +61,10 @@ void connect_job::resume(scheduler*, uint64_t) {
     auth.port = pos->port;
   }
   if (auth.port == 0) {
-    fail(format_to_unexpected(sec::invalid_argument,
-                              "port is mandatory: "
-                              "URI scheme {} has no default port",
-                              endpoint.scheme())
-           .error());
+    fail(format_to_error(sec::invalid_argument,
+                         "port is mandatory: "
+                         "URI scheme {} has no default port",
+                         endpoint.scheme()));
     return;
   }
   std::optional<net::ssl::context> ctx;
@@ -128,11 +127,10 @@ void connect_job::resume(scheduler*, uint64_t) {
       // new_connection() attaches the socket with BIO_NOCLOSE, so it must be
       // closed explicitly here.
       net::close(*maybe_fd);
-      fail(format_to_unexpected(sec::protocol_error,
-                                "unable to set {} for SSL hostname "
-                                "validation",
-                                auth.host_str())
-             .error());
+      fail(format_to_error(sec::protocol_error,
+                           "unable to set {} for SSL hostname "
+                           "validation",
+                           auth.host_str()));
       return;
     }
     handover(std::move(*conn));
