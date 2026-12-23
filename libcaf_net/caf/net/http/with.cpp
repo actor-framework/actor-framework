@@ -24,25 +24,46 @@
 #include "caf/make_counted.hpp"
 
 #include <atomic>
+#include <memory>
 #include <variant>
 
 namespace caf::net::http {
 
 namespace {
 
-class http_request_producer : public async::producer {
-public:
-  virtual bool push(const net::http::request& item) = 0;
-};
-
-using http_request_producer_ptr = intrusive_ptr<http_request_producer>;
-
-class http_request_producer_impl : public http_request_producer {
+/// Owns the request buffer for as long as the catch-all route is active.
+class http_request_queue {
 public:
   using buffer_ptr = async::spsc_buffer_ptr<net::http::request>;
 
-  http_request_producer_impl(async::execution_context_ptr ecp, buffer_ptr buf)
-    : ecp_(std::move(ecp)), buf_(std::move(buf)) {
+  explicit http_request_queue(buffer_ptr buf) : buf_(std::move(buf)) {
+    // nop
+  }
+
+  ~http_request_queue() {
+    close();
+  }
+
+  bool push(const net::http::request& item) {
+    return buf_ && buf_->try_push(item) == async::write_result::ok;
+  }
+
+  void close() {
+    if (buf_) {
+      buf_->close();
+      buf_.reset();
+    }
+  }
+
+private:
+  buffer_ptr buf_;
+};
+
+class http_request_producer : public async::producer {
+public:
+  http_request_producer(async::execution_context_ptr ecp,
+                        std::weak_ptr<http_request_queue> queue)
+    : ecp_(std::move(ecp)), queue_(std::move(queue)) {
     // nop
   }
 
@@ -51,7 +72,12 @@ public:
   }
 
   void on_consumer_cancel() override {
-    // nop
+    // The buffer calls us under its lock. Close the queue on the multiplexer
+    // to serialize cleanup with incoming requests.
+    ecp_->schedule_fn([queue = queue_] {
+      if (auto ptr = queue.lock())
+        ptr->close();
+    });
   }
 
   void on_consumer_demand(size_t, bool) override {
@@ -70,22 +96,18 @@ public:
     delete this;
   }
 
-  bool push(const net::http::request& item) override {
-    return buf_->try_push(item) == async::write_result::ok;
-  }
-
 private:
   mutable detail::atomic_ref_count ref_count_;
   async::execution_context_ptr ecp_;
-  buffer_ptr buf_;
+  // The buffer owns this producer, so keep only a weak reference to the queue.
+  std::weak_ptr<http_request_queue> queue_;
 };
 
-http_request_producer_ptr
-make_http_request_producer(async::execution_context_ptr ecp,
-                           async::spsc_buffer_ptr<net::http::request> buf) {
-  auto ptr = make_counted<http_request_producer_impl>(std::move(ecp), buf);
-  buf->set_producer(ptr);
-  return ptr;
+auto make_http_request_queue(async::execution_context_ptr ecp,
+                             async::spsc_buffer_ptr<net::http::request> buf) {
+  auto queue = std::make_shared<http_request_queue>(buf);
+  buf->set_producer(make_counted<http_request_producer>(std::move(ecp), queue));
+  return queue;
 }
 
 /// Guards the lifetime of an HTTP connection. The destructor schedules a
@@ -246,11 +268,10 @@ public:
 
   expected<void> prepare_http_routes() {
     if (push) {
-      auto producer = make_http_request_producer({mpx, add_ref},
-                                                 push.try_open());
-      auto new_route = make_route([producer](responder& res) {
+      auto queue = make_http_request_queue({mpx, add_ref}, push.try_open());
+      auto new_route = make_route([queue](responder& res) {
         auto req = responder{res}.to_request();
-        if (!producer->push(req)) {
+        if (!queue->push(req)) {
           req.respond(status::service_unavailable, "text/plain",
                       "service unavailable: request could not be queued");
         }

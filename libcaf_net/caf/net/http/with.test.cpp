@@ -381,23 +381,27 @@ TEST("GH-2226 regression") {
 SCENARIO("a server responds with status 503 on queue overloads") {
   GIVEN("a HTTP server queueing incoming requests asynchronously") {
     auto capacity = defaults::flow::buffer_size;
+    auto live_count = size_t{4};
     auto overflow_count = size_t{2};
     auto acceptor = unbox(net::make_tcp_accept_socket(0));
     auto port = unbox(net::local_port(acceptor));
-    auto host = std::string{net::is_ipv4(acceptor) ? "127.0.0.1" : "[::1]"};
+    auto ipv4 = net::is_ipv4(acceptor);
+    auto host = ipv4 ? "127.0.0.1" : "::1";
+    auto uri_host = ipv4 ? host : "[::1]";
     async::consumer_resource<net::http::request> requests;
     auto hdl = net::http::with(sys)
                  .accept(acceptor)
-                 .max_connections(capacity + overflow_count + 32)
+                 .max_connections(capacity + overflow_count)
                  .start([&requests](auto pull) { requests = std::move(pull); });
     require_has_value(hdl);
     detail::scope_guard hdl_guard{[hdl]() mutable noexcept { hdl->dispose(); }};
     require(requests.valid());
     auto request_buffer = requests.try_open();
     require(request_buffer != nullptr);
-    auto send_get = [this, &host, port](int i) {
+    async::blocking_consumer<net::http::request> consumer{request_buffer};
+    auto send_get = [this, uri_host, port](size_t i) {
       uri u;
-      auto err = parse(detail::format("http://{}:{}/{}", host, port, i), u);
+      auto err = parse(detail::format("http://{}:{}/{}", uri_host, port, i), u);
       require(err.empty());
       return net::http::with_v2(sys)
         .async()
@@ -408,9 +412,19 @@ SCENARIO("a server responds with status 503 on queue overloads") {
     };
     WHEN("filling the queue capacity") {
       std::vector<async::future<net::http::response>> futures;
-      futures.reserve(capacity);
-      for (auto i = size_t{0}; i < capacity; ++i)
+      futures.reserve(live_count);
+      for (auto i = size_t{0}; i < live_count; ++i)
         futures.push_back(send_get(i));
+      // Fill the remaining slots with requests from clients that disconnect
+      // after sending, so we don't need two open sockets per queued request.
+      for (auto i = live_count; i < capacity; ++i) {
+        auto fd = unbox(net::make_connected_tcp_stream_socket(host, port, 1s));
+        net::socket_guard guard{fd};
+        auto req = detail::format("GET /{} HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                                  i);
+        require_eq(net::write(fd, as_bytes(std::span{req})),
+                   static_cast<ptrdiff_t>(req.size()));
+      }
       // Wait until the server has queued all requests (without draining).
       auto deadline = std::chrono::steady_clock::now() + 5s;
       while (request_buffer->available() < capacity
@@ -424,7 +438,7 @@ SCENARIO("a server responds with status 503 on queue overloads") {
           check(fut.pending());
         }
       }
-      AND_THEN("any subsequent request fails with 503") {
+      AND_THEN("any subsequent request receives a 503 response") {
         std::vector<async::future<net::http::response>> overflow;
         overflow.reserve(overflow_count);
         for (auto i = size_t{0}; i < overflow_count; ++i)
@@ -436,10 +450,10 @@ SCENARIO("a server responds with status 503 on queue overloads") {
           check_eq(to_string_view(res->body()),
                    "service unavailable: request could not be queued"sv);
         }
+        check_eq(request_buffer->available(), capacity);
       }
-      AND_THEN("the queued requests resolve with matching responses") {
+      AND_THEN("the remaining clients receive matching responses") {
         // Echo the request path so each future can be matched.
-        async::blocking_consumer<net::http::request> consumer{request_buffer};
         for (auto i = size_t{0}; i < capacity; ++i) {
           net::http::request req;
           auto result = consumer.pull(async::delay_errors, req, 5s);
@@ -447,18 +461,76 @@ SCENARIO("a server responds with status 503 on queue overloads") {
           auto echo = std::string{req.header().path()};
           req.respond(net::http::status::ok, "text/plain", echo);
         }
-        for (auto i = size_t{0}; i < capacity; ++i) {
+        for (auto i = size_t{0}; i < live_count; ++i) {
           auto res = futures[i].get(5s);
           require_has_value(res);
           check_eq(res->code(), net::http::status::ok);
           check_eq(to_string_view(res->body()), detail::format("/{}", i));
         }
+        check_eq(request_buffer->available(), 0u);
       }
     }
-    // Break the producer/buffer cycle and let the managers shut down before
-    // teardown.
-    request_buffer->close();
   }
+}
+
+TEST("canceling a request consumer releases the buffer and rejects requests") {
+  auto acceptor = unbox(net::make_tcp_accept_socket(0));
+  auto port = unbox(net::local_port(acceptor));
+  auto host = net::is_ipv4(acceptor) ? "127.0.0.1" : "[::1]";
+  async::consumer_resource<net::http::request> requests;
+  auto hdl = net::http::with(sys).accept(acceptor).start(
+    [&requests](auto pull) { requests = std::move(pull); });
+  require_has_value(hdl);
+  detail::scope_guard hdl_guard{[hdl]() mutable noexcept { hdl->dispose(); }};
+  auto request_buffer = requests.try_open();
+  require(request_buffer != nullptr);
+  check_eq(request_buffer->capacity(), defaults::flow::buffer_size);
+  auto endpoint
+    = unbox(make_uri(detail::format("http://{}:{}/test", host, port)));
+  auto send_get = [this, &endpoint] {
+    return net::http::with_v2(sys)
+      .async()
+      .connect(endpoint)
+      .connection_timeout(1s)
+      .max_retry_count(1)
+      .get();
+  };
+  auto pending = send_get();
+  {
+    async::blocking_consumer<net::http::request> consumer{request_buffer};
+    // Cancel with an outstanding request to verify that the queue releases it.
+    auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!request_buffer->has_data()
+           && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(10ms);
+    }
+    require_eq(request_buffer->available(), 1u);
+    check(pending.pending());
+    request_buffer.reset();
+  }
+  // The pending request receives an error when its response promise breaks.
+  auto abandoned = pending.get(2s);
+  require_has_value(abandoned);
+  check_eq(abandoned->code(), net::http::status::internal_server_error);
+  auto res = send_get().get(2s);
+  require_has_value(res);
+  check_eq(res->code(), net::http::status::service_unavailable);
+}
+
+TEST("disposing an HTTP server closes its request queue") {
+  auto [server_fd, client_fd] = unbox(net::make_stream_socket_pair());
+  net::socket_guard client_guard{client_fd};
+  async::consumer_resource<net::http::request> requests;
+  auto hdl = net::http::with(sys).serve(server_fd).start(
+    [&requests](auto pull) { requests = std::move(pull); });
+  require_has_value(hdl);
+  detail::scope_guard hdl_guard{[hdl]() mutable noexcept { hdl->dispose(); }};
+  auto consumer = async::make_blocking_consumer(std::move(requests));
+  require_has_value(consumer);
+  hdl->dispose();
+  net::http::request req;
+  check_eq(consumer->pull(async::delay_errors, req, 2s),
+           async::read_result::stop);
 }
 
 TEST("GH-2309 Host header field in outgoing requests") {
