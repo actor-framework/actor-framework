@@ -13,6 +13,7 @@
 #include "caf/detail/assert.hpp"
 #include "caf/detail/combine_latest.hpp"
 #include "caf/disposable.hpp"
+#include "caf/error.hpp"
 #include "caf/flow/coordinator.hpp"
 #include "caf/flow/fwd.hpp"
 #include "caf/flow/observable_decl.hpp"
@@ -27,6 +28,7 @@
 #include "caf/flow/op/fail.hpp"
 #include "caf/flow/op/from_resource.hpp"
 #include "caf/flow/op/from_steps.hpp"
+#include "caf/flow/op/group_by.hpp"
 #include "caf/flow/op/interval.hpp"
 #include "caf/flow/op/merge.hpp"
 #include "caf/flow/op/never.hpp"
@@ -49,11 +51,14 @@
 #include "caf/timespan.hpp"
 #include "caf/typed_stream.hpp"
 
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <numeric>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace caf::flow {
 
@@ -457,6 +462,16 @@ public:
   /// @copydoc observable::share
   auto share(size_t subscriber_threshold = 1) && {
     return materialize().share(subscriber_threshold);
+  }
+
+  /// @copydoc observable::group_by
+  template <class KeySelector>
+  auto
+  group_by(KeySelector key_selector,
+           std::vector<group_by_key_t<KeySelector, output_type>> keys,
+           size_t max_buffered_per_group = defaults::flow::buffer_size) && {
+    return materialize().group_by(std::move(key_selector), std::move(keys),
+                                  max_buffered_per_group);
   }
 
   /// @copydoc observable::prefix_and_tail
@@ -1072,6 +1087,37 @@ auto observable<T>::zip_with(F fn, T0 input0, Ts... inputs) {
 }
 
 // -- observable: splitting ----------------------------------------------------
+
+template <class T>
+template <class KeySelector>
+auto observable<T>::group_by(KeySelector key_selector,
+                             std::vector<group_by_key_t<KeySelector, T>> keys,
+                             size_t max_buffered_per_group) {
+  static_assert(std::is_invocable_v<KeySelector&, const T&>,
+                "group_by key selector must accept const T&");
+  static_assert(std::is_copy_constructible_v<KeySelector>,
+                "group_by key selector must be copy constructible");
+  using key_t = group_by_key_t<KeySelector, T>;
+  static_assert(std::is_copy_constructible_v<key_t>,
+                "group_by key must be copy constructible");
+  static_assert(
+    requires(const key_t& x) {
+      { std::hash<key_t>{}(x) } -> std::convertible_to<size_t>;
+      { x == x } -> std::convertible_to<bool>;
+    }, "group_by key must be hashable and equality comparable");
+  using impl_t = op::group_by<T, key_t, KeySelector>;
+  if (keys.empty() || max_buffered_per_group == 0
+      || std::unordered_set<key_t>(keys.begin(), keys.end()).size()
+           != keys.size()) {
+    using fail_t = op::fail<typename impl_t::output_type>;
+    auto err = make_error(sec::invalid_argument,
+                          "group_by requires unique keys and a positive limit");
+    return parent()->add_child_hdl(std::in_place_type<fail_t>, std::move(err));
+  }
+  return parent()->add_child_hdl(std::in_place_type<impl_t>, as_observable(),
+                                 std::move(key_selector), std::move(keys),
+                                 max_buffered_per_group);
+}
 
 template <class T>
 observable<cow_tuple<cow_vector<T>, observable<T>>>
