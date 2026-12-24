@@ -71,6 +71,10 @@ void header::write_to(std::array<std::byte, header_size>& buf) const noexcept {
 }
 
 bool valid(const header& hdr) {
+  // Reject an oversized payload before the broker sizes a receive buffer from
+  // it; otherwise a tiny header (handshakes included) forces a huge allocation.
+  if (hdr.payload_len > max_payload_size)
+    return false;
   switch (hdr.operation) {
     default:
       return false; // invalid operation field

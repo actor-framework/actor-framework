@@ -14,6 +14,7 @@
 #include "caf/defaults.hpp"
 #include "caf/detail/assert.hpp"
 #include "caf/log/io.hpp"
+#include "caf/sec.hpp"
 #include "caf/settings.hpp"
 #include "caf/telemetry/histogram.hpp"
 #include "caf/telemetry/timer.hpp"
@@ -50,11 +51,11 @@ connection_state instance::handle(scheduler* ctx, new_data_msg& dm, header& hdr,
                                   bool is_payload) {
   auto lg = log::io::trace("dm = {}, is_payload = {}", dm, is_payload);
   // function object providing cleanup code on errors
-  auto err = [&](connection_state code) {
-    if (auto nid = tbl_.erase_direct(dm.handle))
-      callee_.purge_state(nid);
-    return code;
-  };
+  // On a protocol error we only report the state. The BASP broker then runs
+  // connection_cleanup (which removes the route, notifies node observers, and
+  // purges proxies) before closing the socket, so erasing the route here would
+  // suppress the node-down notification for an established peer.
+  auto err = [](connection_state code) { return code; };
   byte_buffer* payload = nullptr;
   if (is_payload) {
     payload = &dm.buf;
@@ -160,9 +161,9 @@ size_t instance::remove_published_actor(const actor_addr& whom, uint16_t port,
   return result;
 }
 
-bool instance::dispatch(scheduler* ctx, const strong_actor_ptr& sender,
-                        const node_id& dest_node, uint64_t dest_actor,
-                        uint8_t flags, message_id mid, const message& msg) {
+bool instance::emit_message(scheduler* ctx, const strong_actor_ptr& sender,
+                            const node_id& dest_node, uint64_t dest_actor,
+                            uint8_t flags, message_id mid, const message& msg) {
   auto lg = log::io::trace("sender = {}, dest_node = {}, mid = {}, msg = {}",
                            sender, dest_node, mid, msg);
   CAF_ASSERT(dest_node && this_node_ != dest_node);
@@ -170,6 +171,7 @@ bool instance::dispatch(scheduler* ctx, const strong_actor_ptr& sender,
   if (!path)
     return false;
   auto& source_node = sender ? sender->node() : this_node_;
+  bool ok = false;
   if (dest_node == path->next_hop && source_node == this_node_) {
     header hdr{message_type::direct_message,
                flags,
@@ -180,7 +182,7 @@ bool instance::dispatch(scheduler* ctx, const strong_actor_ptr& sender,
     auto writer = make_callback([&](binary_serializer& sink) { //
       return sink.apply(msg);
     });
-    write(*sys_, ctx, callee_.get_buffer(path->hdl), hdr, &writer);
+    ok = write(*sys_, ctx, callee_.get_buffer(path->hdl), hdr, &writer);
   } else {
     header hdr{message_type::routed_message,
                flags,
@@ -196,13 +198,29 @@ bool instance::dispatch(scheduler* ctx, const strong_actor_ptr& sender,
              && sink.apply(dest_node) //
              && sink.apply(msg);
     });
-    write(*sys_, ctx, callee_.get_buffer(path->hdl), hdr, &writer);
+    ok = write(*sys_, ctx, callee_.get_buffer(path->hdl), hdr, &writer);
   }
   flush(*path);
-  return true;
+  return ok;
 }
 
-void instance::write(actor_system& sys, scheduler*, byte_buffer& buf,
+bool instance::dispatch(scheduler* ctx, const strong_actor_ptr& sender,
+                        const node_id& dest_node, uint64_t dest_actor,
+                        uint8_t flags, message_id mid, const message& msg) {
+  auto ok = emit_message(ctx, sender, dest_node, dest_actor, flags, mid, msg);
+  if (!ok && mid.is_response()) {
+    // A dropped response would leave the remote requester waiting, and
+    // basp_broker only bounces dropped requests. Answer with a small, generic
+    // error on the same response id (the drop may be an oversized payload or
+    // any other serialization failure). Single, non-recursive attempt: if it
+    // also fails (e.g. the route disappeared) we give up rather than loop.
+    auto err = make_message(make_error(sec::serializing_basp_payload_failed));
+    emit_message(ctx, nullptr, dest_node, dest_actor, flags, mid, err);
+  }
+  return ok;
+}
+
+bool instance::write(actor_system& sys, scheduler*, byte_buffer& buf,
                      header& hdr, payload_writer* pw) {
   auto lg = log::io::trace("hdr = {}", hdr);
   binary_serializer sink{sys, buf};
@@ -213,27 +231,40 @@ void instance::write(actor_system& sys, scheduler*, byte_buffer& buf,
     auto t0 = telemetry::timer::clock_type::now();
     if (!(*pw)(sink)) {
       log::io::error("{}", sink.get_error());
-      return;
+      buf.resize(header_offset);
+      return false;
     }
     telemetry::timer::observe(mm_metrics.serialization_time, t0);
     std::array<std::byte, header_size> hdr_buf;
     auto payload_len = buf.size() - (header_offset + header_size);
+    // Don't ship a frame the peer would drop as malformed and close the whole
+    // connection over; fail this one send locally.
+    if (payload_len > max_payload_size) {
+      log::io::error("drop outbound message: payload size {} exceeds limit {}",
+                     payload_len, static_cast<size_t>(max_payload_size));
+      buf.resize(header_offset);
+      return false;
+    }
     auto signed_payload_len = static_cast<uint32_t>(payload_len);
     mm_metrics.outbound_messages_size->observe(signed_payload_len);
     hdr.payload_len = static_cast<uint32_t>(payload_len);
     hdr.write_to(hdr_buf);
     if (!sink.update(header_offset, hdr_buf)) {
       log::io::error("{}", sink.get_error());
+      buf.resize(header_offset);
+      return false;
     }
-    return;
+    return true;
   }
   // Write header-only messages such as heartbeats.
   if (!sink.apply(hdr)) {
     log::io::error("{}", sink.get_error());
+    return false;
   }
+  return true;
 }
 
-void instance::write_server_handshake(scheduler* ctx, byte_buffer& out_buf,
+bool instance::write_server_handshake(scheduler* ctx, byte_buffer& out_buf,
                                       std::optional<uint16_t> port) {
   auto lg = log::io::trace("port = {}", port);
   using namespace detail;
@@ -271,10 +302,10 @@ void instance::write_server_handshake(scheduler* ctx, byte_buffer& out_buf,
              version,
              invalid_actor_id,
              invalid_actor_id};
-  write(*sys_, ctx, out_buf, hdr, &writer);
+  return write(*sys_, ctx, out_buf, hdr, &writer);
 }
 
-void instance::write_client_handshake(scheduler* ctx, byte_buffer& buf) {
+bool instance::write_client_handshake(scheduler* ctx, byte_buffer& buf) {
   auto writer = make_callback([&](binary_serializer& sink) { //
     return sink.apply(this_node_);
   });
@@ -284,7 +315,7 @@ void instance::write_client_handshake(scheduler* ctx, byte_buffer& buf) {
              0,
              invalid_actor_id,
              invalid_actor_id};
-  write(*sys_, ctx, buf, hdr, &writer);
+  return write(*sys_, ctx, buf, hdr, &writer);
 }
 
 void instance::write_monitor_message(scheduler* ctx, byte_buffer& buf,
@@ -306,7 +337,18 @@ void instance::write_down_message(scheduler* ctx, byte_buffer& buf,
     return sink.apply(this_node_) && sink.apply(dest_node) && sink.apply(rsn);
   });
   header hdr{message_type::down_message, 0, 0, 0, aid, invalid_actor_id};
-  write(*sys_, ctx, buf, hdr, &writer);
+  if (write(*sys_, ctx, buf, hdr, &writer))
+    return;
+  // Reason too large to send: fall back to a small error so remote monitors
+  // still fire instead of the proxy lingering until the connection drops.
+  auto fallback = make_error(sec::serializing_basp_payload_failed);
+  auto fallback_writer = make_callback([&](binary_serializer& sink) {
+    return sink.apply(this_node_) && sink.apply(dest_node)
+           && sink.apply(fallback);
+  });
+  header fallback_hdr{
+    message_type::down_message, 0, 0, 0, aid, invalid_actor_id};
+  write(*sys_, ctx, buf, fallback_hdr, &fallback_writer);
 }
 
 void instance::write_heartbeat(scheduler* ctx, byte_buffer& buf) {

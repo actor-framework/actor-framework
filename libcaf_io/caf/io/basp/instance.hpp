@@ -132,10 +132,22 @@ public:
   size_t remove_published_actor(const actor_addr& whom, uint16_t port,
                                 removed_published_actor* cb = nullptr);
 
-  /// Returns `true` if a path to destination existed, `false` otherwise.
+  /// Delivers `msg` to `dest_node`. Returns `true` when the message was written
+  /// to the output buffer, or `false` when there is no route or the message was
+  /// dropped locally because it could not be serialized or exceeded
+  /// `max_payload_size`. For a dropped response, a bounded error is sent on the
+  /// same id before returning.
   bool dispatch(scheduler* ctx, const strong_actor_ptr& sender,
                 const node_id& dest_node, uint64_t dest_actor, uint8_t flags,
                 message_id mid, const message& msg);
+
+  /// Serializes `msg` to the route for `dest_node` and flushes it. Unlike
+  /// `dispatch`, performs no error fallback, so it never recurses. Named
+  /// `emit_message` rather than `emit` to avoid clashing with Qt's `emit`
+  /// macro in consumers that include Qt headers before `caf/io/all.hpp`.
+  bool emit_message(scheduler* ctx, const strong_actor_ptr& sender,
+                    const node_id& dest_node, uint64_t dest_actor,
+                    uint8_t flags, message_id mid, const message& msg);
 
   /// Returns the actor namespace associated to this BASP protocol instance.
   proxy_registry& proxies() {
@@ -160,19 +172,23 @@ public:
     return published_actors_;
   }
 
-  /// Writes a header followed by its payload to `storage`.
-  static void write(actor_system& sys, scheduler* ctx, byte_buffer& buf,
+  /// Writes a header and optional payload into `buf`. Returns `false` if the
+  /// message was dropped (serialization error, or payload over
+  /// `max_payload_size`).
+  static bool write(actor_system& sys, scheduler* ctx, byte_buffer& buf,
                     header& hdr, payload_writer* pw = nullptr);
 
   /// Writes the server handshake containing the information of the
   /// actor published at `port` to `buf`. If `port == none` or
   /// if no actor is published at this port then a standard handshake is
   /// written (e.g. used when establishing direct connections on-the-fly).
-  void write_server_handshake(scheduler* ctx, byte_buffer& out_buf,
+  /// Returns `false` if the handshake could not be serialized (see `write`).
+  bool write_server_handshake(scheduler* ctx, byte_buffer& out_buf,
                               std::optional<uint16_t> port);
 
-  /// Writes the client handshake to `buf`.
-  void write_client_handshake(scheduler* ctx, byte_buffer& buf);
+  /// Writes the client handshake to `buf`. Returns `false` if the handshake
+  /// could not be serialized (see `write`).
+  bool write_client_handshake(scheduler* ctx, byte_buffer& buf);
 
   /// Writes an `announce_proxy` to `buf`.
   void write_monitor_message(scheduler* ctx, byte_buffer& buf,

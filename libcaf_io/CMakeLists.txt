@@ -26,6 +26,7 @@ caf_add_component(
     caf/io/basp/header.cpp
     caf/io/basp/header.test.cpp
     caf/io/basp/instance.cpp
+    caf/io/basp/instance.test.cpp
     caf/io/basp/message_queue.cpp
     caf/io/basp/message_queue.test.cpp
     caf/io/basp/routing_table.cpp
