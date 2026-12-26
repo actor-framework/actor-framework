@@ -57,6 +57,11 @@ TEST("concat operators with error inputs forward the error") {
   }
 }
 
+TEST("concat operators forward errors from the outer observable") {
+  auto outer = obs_error<caf::flow::observable<int>>();
+  check_eq(collect(outer.concat()), error_code{sec::runtime_error});
+}
+
 TEST("concat operators with non-empty inputs emit all values") {
   auto r1 = [this] { return make_observable().iota(0).take(10); };
   auto r2 = [this] { return make_observable().iota(10).take(10); };

@@ -46,4 +46,21 @@ SCENARIO("the defer operator produces a fresh observable for each observer") {
   }
 }
 
+SCENARIO("immediate cancellation skips the deferred factory") {
+  GIVEN("a deferred observable followed by take(1)") {
+    auto xs = make_observable().defer([this]() -> caf::flow::observable<int> {
+      fail("unexpected factory call");
+    });
+    WHEN("the observer cancels in on_subscribe") {
+      auto snk = make_canceling_observer<int>();
+      xs.take(1).subscribe(snk->as_observer());
+      run_flows();
+      THEN("the observer receives no terminal signal") {
+        check_eq(snk->on_complete_calls, 0);
+        check_eq(snk->on_error_calls, 0);
+      }
+    }
+  }
+}
+
 } // WITH_FIXTURE(test::fixture::flow)

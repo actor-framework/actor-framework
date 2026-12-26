@@ -100,6 +100,7 @@ public:
       return step.on_next(item, steps..., term);
     };
     if (!std::apply(fn, steps_)) {
+      done_ = true;
       in_.cancel();
     } else {
       pull();
@@ -109,8 +110,9 @@ public:
   }
 
   void on_complete() override {
-    if (!in_)
+    if (done_)
       return;
+    done_ = true;
     in_.release_later();
     auto fn = [this](auto& step, auto&... steps) {
       term_step term{this};
@@ -122,8 +124,9 @@ public:
   }
 
   void on_error(const error& what) override {
-    if (!in_)
+    if (done_)
       return;
+    done_ = true;
     in_.release_later();
     auto fn = [this, &what](auto& step, auto&... steps) {
       term_step term{this};
@@ -135,7 +138,7 @@ public:
   }
 
   void on_subscribe(subscription in) override {
-    if (!in_) {
+    if (!done_ && !in_) {
       in_ = std::move(in);
       pull();
       return;
@@ -164,6 +167,7 @@ private:
     auto lg = log::core::trace("");
     if (!out_)
       return;
+    done_ = true;
     in_.cancel();
     demand_ = 0;
     buf_.clear();
@@ -202,7 +206,7 @@ private:
       if (!out_)
         return;
     }
-    if (in_) {
+    if (!done_) {
       pull();
       return;
     }
@@ -227,6 +231,7 @@ private:
   size_t demand_ = 0;
   size_t in_flight_ = 0;
   size_t max_buf_size_ = defaults::flow::buffer_size;
+  bool done_ = false;
   bool running_ = false;
   error err_;
 };
@@ -259,7 +264,8 @@ public:
     auto ptr = super::parent_->add_child(std::in_place_type<sub_t>, out,
                                          steps_);
     out.on_subscribe(subscription{ptr});
-    input_->subscribe(observer<input_type>{ptr});
+    if (!ptr->disposed())
+      input_->subscribe(observer<input_type>{ptr});
     return ptr->as_disposable();
   }
 

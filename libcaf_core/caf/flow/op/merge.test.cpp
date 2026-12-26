@@ -11,6 +11,7 @@
 #include "caf/test/test.hpp"
 
 #include "caf/config.hpp"
+#include "caf/error_code.hpp"
 #include "caf/flow/multicaster.hpp"
 #include "caf/log/test.hpp"
 
@@ -305,6 +306,11 @@ SCENARIO("the merge operator disposes unexpected subscriptions") {
       }
     }
   }
+}
+
+TEST("the merge operator forwards errors from the outer observable") {
+  auto outer = obs_error<caf::flow::observable<int>>();
+  check_eq(collect(outer.merge()), error_code{sec::runtime_error});
 }
 
 SCENARIO("the merge operator emits already buffered data on error") {

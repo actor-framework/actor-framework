@@ -72,6 +72,25 @@ TEST("do_finally(fn) executes the passed function before exit") {
       check_eq(*x, 3);
     }
   }
+  SECTION("do_finally(fn) runs only once despite a late completion") {
+    auto src = make_counted<caf::flow::op::ucast<int>>(coordinator());
+    auto xs = caf::flow::observable<int>{src};
+    auto snk = make_auto_observer<int>();
+    SECTION("blueprint") {
+      xs.take(1).do_finally(fn).subscribe(snk->as_observer());
+    }
+    SECTION("observable") {
+      build(xs.take(1)).do_finally(fn).subscribe(snk->as_observer());
+    }
+    auto in = src->state().out;
+    require(in.valid());
+    src->push(42);
+    in.on_complete();
+    run_flows();
+    check_eq(snk->buf, vector{42});
+    check(snk->completed());
+    check_eq(*x, 1);
+  }
 }
 
 TEST("element_at(n) only takes the element with index n") {
@@ -382,6 +401,27 @@ TEST("on_error_complete() suppresses errors") {
 }
 
 TEST("on_error_return_item() replaces an error with a value") {
+  SECTION("on_error_return_item() waits for demand after an early error") {
+    auto xs = obs_error<caf::flow::observable<int>>().merge();
+    auto snk = make_passive_observer<int>();
+    auto check_fallback = [this, &snk] {
+      run_flows();
+      require(snk->subscribed());
+      check(snk->buf.empty());
+      require(snk->request(1));
+      run_flows();
+      check(snk->completed());
+      check_eq(snk->buf, vector{42});
+    };
+    SECTION("blueprint") {
+      xs.take(1).on_error_return_item(42).subscribe(snk->as_observer());
+      check_fallback();
+    }
+    SECTION("observable") {
+      build(xs.take(1)).on_error_return_item(42).subscribe(snk->as_observer());
+      check_fallback();
+    }
+  }
   SECTION("on_error_return_item() does nothing if no error occurs") {
     SECTION("blueprint") {
       check_eq(collect(range(1, 1).on_error_return_item(42)), vector{1});
@@ -611,6 +651,30 @@ TEST("start_with(value) builds observable that emits value first") {
                error_code{sec::runtime_error});
     }
   }
+}
+
+TEST("flow transformations handle unexpected upstream signals") {
+  auto src = make_counted<caf::flow::op::ucast<int>>(coordinator());
+  auto xs = caf::flow::observable<int>{src};
+  auto snk = make_passive_observer<int>();
+  xs.take(1).subscribe(snk->as_observer());
+  auto in = src->state().out;
+  require(in.valid());
+  SECTION("late errors are ignored") {
+    src->push(42);
+    in.on_error(sec::runtime_error);
+  }
+  SECTION("duplicate subscriptions are canceled") {
+    auto sub = make_counting_sub();
+    in.on_subscribe(caf::flow::subscription{sub});
+    check(sub->disposed());
+    check_eq(sub->demand, 0u);
+    src->push(42);
+  }
+  require(snk->request(1));
+  run_flows();
+  check_eq(snk->buf, vector{42});
+  check(snk->completed());
 }
 
 SCENARIO("auto_connect operators stay connected even without subscribers") {

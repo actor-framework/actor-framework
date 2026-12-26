@@ -90,6 +90,11 @@ SCENARIO("flat_map merges multiple observables") {
   }
 }
 
+TEST("flat_map forwards errors from the source") {
+  auto xs = obs_error().flat_map([this](int x) { return just(x + 1); });
+  check_eq(collect(xs.on_error_return_item(42)), std::vector{42});
+}
+
 TEST("the merge operator allows setting a maximum concurrency") {
   using snk_t = flow::auto_observer<int>;
   auto to_iota = [this](int start) { return make_observable().iota(start); };

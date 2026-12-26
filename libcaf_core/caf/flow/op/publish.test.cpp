@@ -150,6 +150,24 @@ SCENARIO("connectable observables forward errors") {
       }
     }
   }
+  GIVEN("a publisher that has already completed") {
+    auto pub = make_observable().empty<int>().publish();
+    auto connection = pub.connect();
+    run_flows();
+    WHEN("two late observers subscribe through take(1)") {
+      auto active = make_auto_observer<int>();
+      auto passive = make_passive_observer<int>();
+      auto xs = pub.as_observable().take(1).as_observable();
+      xs.compose(subscribe_all(active, passive));
+      run_flows();
+      THEN("both receive sec::disposed regardless of demand") {
+        check(active->aborted());
+        check_eq(active->err, sec::disposed);
+        check(passive->aborted());
+        check_eq(passive->err, sec::disposed);
+      }
+    }
+  }
 }
 
 SCENARIO("observers that dispose their subscription do not affect others") {
