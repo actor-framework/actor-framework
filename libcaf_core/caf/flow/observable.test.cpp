@@ -613,6 +613,20 @@ TEST("start_with(value) builds observable that emits value first") {
   }
 }
 
+TEST("switch operators propagate invalid outer observables") {
+  auto inputs = caf::flow::observable<caf::flow::observable<int>>{};
+  auto ids = caf::flow::observable<int>{};
+  auto expand = [this](int x) { return just(x); };
+  SECTION("blueprint") {
+    check(!inputs.take(1).switch_on_next().valid());
+    check(!ids.take(1).switch_map(expand).valid());
+  }
+  SECTION("observable") {
+    check(!inputs.switch_on_next().valid());
+    check(!ids.switch_map(expand).valid());
+  }
+}
+
 SCENARIO("auto_connect operators stay connected even without subscribers") {
   GIVEN("a connectable with an input observable") {
     auto src = caf::flow::multicaster<int>{coordinator()};
