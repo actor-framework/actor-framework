@@ -23,6 +23,27 @@
 #include <utility>
 #include <vector>
 
+namespace caf::detail {
+
+template <class T>
+concept switch_source = flow::is_observable_v<T>
+                        && std::is_copy_constructible_v<flow::output_type_t<T>>;
+
+// Only a mapper can materialize a move-only blueprint.
+template <class T>
+concept switch_input = switch_source<T>
+                       && requires(const T& x) { x.as_observable(); };
+
+template <class F, class T>
+using switch_result_t = std::decay_t<std::invoke_result_t<F&, const T&>>;
+
+template <class F, class T>
+concept switch_mapper
+  = std::copy_constructible<F> && switch_source<switch_result_t<F, T>>
+    && requires(F& f, const T& item) { f(item).as_observable(); };
+
+} // namespace caf::detail
+
 namespace caf::flow {
 
 /// Represents a potentially unbound sequence of values.
@@ -259,6 +280,12 @@ public:
   template <class Out = output_type, class... Inputs>
   auto concat(Inputs&&...);
 
+  /// Forwards items from the latest inner observable or single.
+  /// Each switch cancels the previous subscription and preserves demand.
+  /// Completes when the outer observable and the last input both complete.
+  auto switch_on_next()
+    requires detail::switch_input<T>;
+
   /// Combines the output of multiple @ref observable objects into one by
   /// concatenating their outputs.
   /// @param fn The function that combines the outputs of all observables.
@@ -284,6 +311,12 @@ public:
   /// all observables returned by `f`.
   template <class Out = output_type, class F>
   auto concat_map(F f);
+
+  /// Maps each item with `f` and switches to the latest result.
+  /// @param f Returns an observable, single, or observable blueprint.
+  template <class Out = output_type, class F>
+    requires detail::switch_mapper<F, Out>
+  auto switch_map(F f);
 
   /// Creates an @ref observable that combines the emitted from all passed
   /// source observables by applying a function object.

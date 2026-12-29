@@ -12,6 +12,7 @@
 #include "caf/defaults.hpp"
 #include "caf/detail/assert.hpp"
 #include "caf/detail/combine_latest.hpp"
+#include "caf/detail/concepts.hpp"
 #include "caf/disposable.hpp"
 #include "caf/flow/coordinator.hpp"
 #include "caf/flow/fwd.hpp"
@@ -37,6 +38,7 @@
 #include "caf/flow/op/ref_count.hpp"
 #include "caf/flow/op/retry.hpp"
 #include "caf/flow/op/sample.hpp"
+#include "caf/flow/op/switch_on_next.hpp"
 #include "caf/flow/op/throttle_first.hpp"
 #include "caf/flow/op/zip_with.hpp"
 #include "caf/flow/step/all.hpp"
@@ -52,6 +54,7 @@
 #include <cstddef>
 #include <functional>
 #include <numeric>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -411,6 +414,15 @@ public:
     return materialize().concat(std::forward<Inputs>(xs)...);
   }
 
+  /// @copydoc observable::switch_on_next
+  auto switch_on_next() &&
+    requires detail::switch_input<output_type>
+  {
+    if (!valid())
+      return observable<output_type_t<output_type>>{};
+    return materialize().switch_on_next();
+  }
+
   /// @copydoc observable::combine_latest
   template <class F, class... Inputs>
   auto combine_latest(F&& fn, Inputs&&... xs) && {
@@ -440,6 +452,14 @@ public:
   template <class F>
   auto concat_map(F f) && {
     return materialize().concat_map(std::move(f));
+  }
+
+  /// @copydoc observable::switch_map
+  template <class F>
+    requires detail::switch_mapper<F, output_type>
+  auto switch_map(F f) && {
+    auto input = valid() ? materialize() : observable<output_type>{};
+    return input.switch_map(std::move(f));
   }
 
   /// @copydoc observable::zip_with
@@ -1006,6 +1026,13 @@ auto observable<T>::concat(Inputs&&... xs) {
 }
 
 template <class T>
+auto observable<T>::switch_on_next()
+  requires detail::switch_input<T>
+{
+  return switch_map([](const T& x) { return x; });
+}
+
+template <class T>
 template <class Out, class F>
 auto observable<T>::flat_map(F f, size_t max_concurrent) {
   using res_t = decltype(f(std::declval<const Out&>()));
@@ -1057,6 +1084,18 @@ auto observable<T>::concat_map(F f) {
            })
       .concat();
   }
+}
+
+template <class T>
+template <class Out, class F>
+  requires detail::switch_mapper<F, Out>
+auto observable<T>::switch_map(F f) {
+  using value_t = output_type_t<detail::switch_result_t<F, Out>>;
+  if (!pimpl_)
+    return observable<value_t>{};
+  using impl_t = op::switch_on_next<value_t, T, F>;
+  return parent()->add_child_hdl(std::in_place_type<impl_t>, *this,
+                                 std::move(f));
 }
 
 template <class T>

@@ -271,6 +271,7 @@ caf_add_component(
     caf/flow/op/ref_count.test.cpp
     caf/flow/op/retry.test.cpp
     caf/flow/op/sample.test.cpp
+    caf/flow/op/switch_on_next.test.cpp
     caf/flow/op/throttle_first.test.cpp
     caf/flow/op/ucast.test.cpp
     caf/flow/op/zip_with.test.cpp
@@ -282,6 +283,7 @@ caf_add_component(
     caf/flow/string.test.cpp
     caf/flow/subscription.cpp
     caf/flow/subscription.test.cpp
+    caf/flow/switch_map.test.cpp
     caf/forwarding_actor_proxy.cpp
     caf/handles.test.cpp
     caf/hash/fnv.test.cpp
