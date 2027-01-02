@@ -147,6 +147,14 @@ public:
   [[nodiscard]] sync_client_factory_builder&&
   connection_timeout(timespan value) &&;
 
+  /// Limits the time for each HTTP exchange after connection setup. Defaults
+  /// to `infinite`. A negative timeout fails the request with
+  /// `sec::invalid_argument` before connecting. A zero timeout expires
+  /// immediately after connecting. On expiration, the request fails with
+  /// `sec::request_timeout`.
+  [[nodiscard]] sync_client_factory_builder&&
+  request_timeout(timespan value) &&;
+
   [[nodiscard]] sync_client_factory_builder&&
   max_response_size(size_t value) &&;
 

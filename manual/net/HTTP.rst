@@ -84,6 +84,28 @@ the class ``http::request`` is connected to the HTTP server with a future.
 
 |after-start|
 
+Synchronous Clients
+-------------------
+
+.. note::
+
+  For this API, include ``caf/net/http/with_v2.hpp``.
+
+We can set the connection and request timeouts independently.
+
+.. code-block:: C++
+
+  using namespace std::chrono_literals;
+  auto res = caf::net::http::with_v2(sys).sync().connect(resource)
+               .connection_timeout(250ms)
+               .request_timeout(5s)
+               .get();
+
+The request timeout defaults to ``caf::infinite``. It starts after connecting
+and covers sending the request and receiving the complete response. On expiry,
+CAF returns ``caf::sec::request_timeout``. A zero timeout expires immediately.
+A negative timeout returns ``caf::sec::invalid_argument`` before connecting.
+
 Multipart Form Data
 -------------------
 

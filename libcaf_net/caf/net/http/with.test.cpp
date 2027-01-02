@@ -11,6 +11,7 @@
 #include "caf/net/http/status.hpp"
 #include "caf/net/http/with_v2.hpp"
 #include "caf/net/middleman.hpp"
+#include "caf/net/network_socket.hpp"
 #include "caf/net/socket.hpp"
 #include "caf/net/socket_guard.hpp"
 #include "caf/net/stream_socket.hpp"
@@ -24,12 +25,19 @@
 #include "caf/detail/connector.hpp"
 #include "caf/detail/scope_guard.hpp"
 #include "caf/fwd.hpp"
+#include "caf/sec.hpp"
+#include "caf/string_algorithms.hpp"
 #include "caf/uri.hpp"
 
 #include <chrono>
 #include <future>
 #include <latch>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace caf;
@@ -148,6 +156,37 @@ void test_client(const char* host, uint16_t port, bool wait_before_connect,
   }
 }
 
+constexpr auto ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"sv;
+
+std::string read_request(net::stream_socket fd) {
+  auto buf = byte_buffer(512);
+  auto request = std::string{};
+  while (request.find("\r\n\r\n") == std::string::npos) {
+    auto n = net::read(fd, buf);
+    if (n <= 0)
+      return {};
+    request.append(to_string_view(buf).substr(0, n));
+  }
+  return request;
+}
+
+bool write_text(net::stream_socket fd, std::string_view text) {
+  while (!text.empty()) {
+    auto n = net::write(fd, as_bytes(std::span{text}));
+    if (n <= 0)
+      return false;
+    text.remove_prefix(static_cast<size_t>(n));
+  }
+  return true;
+}
+
+bool reply_ok(net::socket_guard<net::stream_socket> peer, timespan delay) {
+  if (read_request(peer.get()).empty())
+    return false;
+  std::this_thread::sleep_for(delay);
+  return write_text(peer.get(), ok);
+}
+
 actor_system_config& init(actor_system_config& cfg) {
   cfg.set("caf.scheduler.max-threads", 2);
   cfg.load<net::middleman>();
@@ -160,6 +199,29 @@ struct fixture {
 
   fixture() : sys(init(cfg)) {
     // nop
+  }
+
+  template <class Connector = socket_connector>
+  auto make_sync_client(size_t send_buffer_size = 0) {
+    auto& self = test::runnable::current();
+    auto [server, client] = self.unbox(net::make_stream_socket_pair());
+    auto peer = net::make_socket_guard(server);
+    auto fd = net::make_socket_guard(client);
+    self.require(net::receive_timeout(server, 5s).empty());
+    self.require(net::allow_sigpipe(server, false).empty());
+    if (send_buffer_size > 0)
+      self.require(net::send_buffer_size(client, send_buffer_size).empty());
+    auto builder = net::http::with_v2(sys)
+                     .sync()
+                     .connect(make_uri("http://example.org/"))
+                     .connector(std::make_unique<Connector>(fd.release()));
+    return std::pair{std::move(peer), std::move(builder)};
+  }
+
+  auto await_response(std::future<expected<net::http::response>>& result) {
+    auto& self = test::runnable::current();
+    self.require(result.wait_for(3s) == std::future_status::ready);
+    return result.get();
   }
 };
 
@@ -596,6 +658,191 @@ TEST("GH-2309 Host header field in outgoing requests") {
   }
   SECTION("http IPv6 explicit default port") {
     assert_request_host_is(parse_uri("http://[::1]:80/host-check"), "[::1]");
+  }
+}
+
+TEST("synchronous HTTP requests can outlast the connection timeout") {
+  auto [peer, client] = make_sync_client();
+  auto server = std::async(std::launch::async, reply_ok, std::move(peer),
+                           200ms);
+  SECTION("the request timeout defaults to infinite") {
+    require_has_value(std::move(client).connection_timeout(50ms).get());
+  }
+  SECTION("a large finite timeout does not overflow the clock") {
+    auto res = std::move(client)
+                 .connection_timeout(50ms)
+                 .request_timeout(infinite - 1ns)
+                 .get();
+    require_has_value(res);
+  }
+  check(server.get());
+}
+
+TEST("the request timeout starts after connecting") {
+  struct delayed_connector : socket_connector {
+    using socket_connector::socket_connector;
+
+    expected<net::stream_socket> connect(const std::string& host, uint16_t port,
+                                         timespan timeout, size_t retries,
+                                         timespan delay) override {
+      std::this_thread::sleep_for(1100ms);
+      return socket_connector::connect(host, port, timeout, retries, delay);
+    }
+  };
+  auto [peer, client] = make_sync_client<delayed_connector>();
+  auto server = std::async(std::launch::async, reply_ok, std::move(peer), 0ms);
+  auto res = std::move(client).connection_timeout(5s).request_timeout(1s).get();
+  require_has_value(res);
+  check(server.get());
+}
+
+TEST("negative request timeouts fail before connecting") {
+  struct unexpected_connector : detail::connector {
+    expected<net::stream_socket> connect(const std::string&, uint16_t, timespan,
+                                         size_t, timespan) override {
+      test::runnable::current().fail("unexpected connection attempt");
+    }
+  };
+  auto res = net::http::with_v2(sys)
+               .sync()
+               .connect(make_uri("http://example.org/"))
+               .connector(std::make_unique<unexpected_connector>())
+               .request_timeout(-1ns)
+               .get();
+  require(!res);
+  check_eq(res.error(), sec::invalid_argument);
+}
+
+TEST("expired request deadlines close the connection before sending") {
+  auto read_byte = [](auto fd) {
+    auto buf = byte_buffer(1);
+    return net::read(fd.get(), buf);
+  };
+  for (auto timeout : {0ns, 1ns}) {
+    auto [peer, client] = make_sync_client();
+    auto server = std::async(std::launch::async, read_byte, std::move(peer));
+    auto res = std::move(client).request_timeout(timeout).post(
+      byte_buffer(1024ul * 1024));
+    require(!res);
+    check_eq(res.error(), sec::request_timeout);
+    check_eq(server.get(), 0);
+  }
+}
+
+TEST("the request timeout covers the entire HTTP response") {
+  std::future<expected<net::http::response>> result;
+  auto [peer, client] = make_sync_client();
+  auto get_with_timeout = [&](timespan timeout) {
+    result = std::async(std::launch::async, [client = std::move(client),
+                                             timeout]() mutable {
+      return std::move(client).request_timeout(timeout).get();
+    });
+    require(read_request(peer.get()).starts_with("GET / HTTP/1.1\r\n"));
+  };
+  auto expect_timeout = [&] {
+    auto res = await_response(result);
+    require(!res);
+    check_eq(res.error(), sec::request_timeout);
+    auto buf = byte_buffer(1);
+    check_eq(net::read(peer.get(), buf), 0);
+  };
+  SECTION("the server sends no response") {
+    get_with_timeout(500ms);
+    expect_timeout();
+  }
+  SECTION("103 Early Hints leaves the deadline active") {
+    get_with_timeout(500ms);
+    require(write_text(peer.get(), "HTTP/1.1 103 Early Hints\r\n\r\n"sv));
+    expect_timeout();
+  }
+  SECTION("body fragments do not restart the timer") {
+    get_with_timeout(500ms);
+    require(write_text(peer.get(),
+                       "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n"sv));
+    // An idle timeout would allow all ten bytes to arrive.
+    auto fragments = 0;
+    while (fragments < 10 && write_text(peer.get(), "x"sv)) {
+      ++fragments;
+      if (result.wait_for(100ms) == std::future_status::ready)
+        break;
+    }
+    check_gt(fragments, 0);
+    check_lt(fragments, 10);
+    auto res = await_response(result);
+    require(!res);
+    check_eq(res.error(), sec::request_timeout);
+  }
+  SECTION("the client returns HTTP 408 as a server response") {
+    get_with_timeout(10s);
+    require(write_text(peer.get(), "HTTP/1.1 408 Request Timeout\r\n"
+                                   "Content-Length: 4\r\n\r\nlate"sv));
+    auto res = await_response(result);
+    require_has_value(res);
+    check_eq(res->code(), net::http::status::request_timeout);
+    check_eq(to_string_view(res->body()), "late"sv);
+  }
+  SECTION("101 Switching Protocols completes the exchange") {
+    get_with_timeout(10s);
+    require(write_text(peer.get(),
+                       "HTTP/1.1 101 Switching Protocols\r\n"
+                       "Connection: Upgrade\r\nUpgrade: example\r\n\r\n"sv));
+    auto res = await_response(result);
+    require_has_value(res);
+    check_eq(res->code(), net::http::status::switching_protocols);
+  }
+}
+
+TEST("request timeouts interrupt blocked HTTP uploads") {
+  constexpr auto upload_size = 1024ul * 1024;
+  // Close the peer before joining the worker if an assertion fails.
+  std::future<expected<net::http::response>> result;
+  auto [peer, client] = make_sync_client(4096);
+  auto post_with_timeout = [&](timespan timeout) {
+    result = std::async(std::launch::async, [client = std::move(client),
+                                             timeout]() mutable {
+      return std::move(client).request_timeout(timeout).post(
+        byte_buffer(upload_size));
+    });
+  };
+  SECTION("the upload times out when the server stops reading") {
+    post_with_timeout(100ms);
+    auto res = await_response(result);
+    require(!res);
+    check_eq(res.error(), sec::request_timeout);
+  }
+  SECTION("an early response ends the upload") {
+    post_with_timeout(10s);
+    require(read_request(peer.get()).starts_with("POST "));
+    require(write_text(peer.get(), "HTTP/1.1 413 Payload Too Large\r\n"
+                                   "Content-Length: 0\r\n\r\n"sv));
+    auto res = await_response(result);
+    require_has_value(res);
+    check_eq(res->code(), net::http::status::payload_too_large);
+  }
+  SECTION("a malformed response aborts the upload") {
+    post_with_timeout(10s);
+    require(read_request(peer.get()).starts_with("POST "));
+    require(write_text(peer.get(), "INVALID\r\n\r\n"sv));
+    auto res = await_response(result);
+    require(!res);
+    check_eq(res.error(), sec::protocol_error);
+  }
+  SECTION("an interim response does not interrupt the upload") {
+    post_with_timeout(10s);
+    auto request = read_request(peer.get());
+    auto [header, body] = split_by(request, "\r\n\r\n");
+    require(header.starts_with("POST "));
+    require(write_text(peer.get(), "HTTP/1.1 100 Continue\r\n\r\n"sv));
+    auto buf = byte_buffer(64ul * 1024);
+    for (auto received = body.size(); received < upload_size;) {
+      auto n = net::read(peer.get(), buf);
+      require_gt(n, 0);
+      received += static_cast<size_t>(n);
+    }
+    require(write_text(peer.get(), ok));
+    auto res = await_response(result);
+    require_has_value(res);
+    check_eq(res->code(), net::http::status::ok);
   }
 }
 

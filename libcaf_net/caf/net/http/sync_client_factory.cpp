@@ -8,8 +8,11 @@
 #include "caf/net/http/method.hpp"
 #include "caf/net/http/response.hpp"
 #include "caf/net/http/response_header.hpp"
+#include "caf/net/http/status.hpp"
 #include "caf/net/http/upper_layer.hpp"
 #include "caf/net/middleman.hpp"
+#include "caf/net/socket_guard.hpp"
+#include "caf/net/socket_manager.hpp"
 #include "caf/net/tcp_stream_socket.hpp"
 
 #include "caf/actor_system.hpp"
@@ -22,8 +25,10 @@
 #include "caf/ref_counted.hpp"
 #include "caf/scheduler.hpp"
 #include "caf/sec.hpp"
+#include "caf/timespan.hpp"
 #include "caf/unordered_flat_map.hpp"
 
+#include <chrono>
 #include <optional>
 #include <thread>
 #include <utility>
@@ -46,6 +51,7 @@ public:
   size_t max_retry_count = 0;
   timespan retry_delay = timespan{1'000'000};
   timespan connection_timeout = infinite;
+  timespan request_timeout = infinite;
   unique_callback_ptr<expected<ssl::context>()> context_factory;
   std::unique_ptr<detail::connector> connector;
   error err;
@@ -112,6 +118,7 @@ public:
   void abort(const caf::error& reason) override {
     if (std::holds_alternative<none_t>(*result)) {
       *result = reason;
+      stop_pending_writes();
     }
   }
 
@@ -126,19 +133,33 @@ public:
       down->shutdown();
       return static_cast<ptrdiff_t>(payload.size());
     }
+    auto code = static_cast<http::status>(hdr.status());
+    if (hdr.status() >= 100 && hdr.status() < 200
+        && code != http::status::switching_protocols)
+      return static_cast<ptrdiff_t>(payload.size());
     http::response::fields_map fields;
     hdr.for_each_field([&fields](auto key, auto value) {
       fields.container().emplace_back(key, value);
     });
-    http::response resp{static_cast<http::status>(hdr.status()),
-                        std::move(fields),
-                        byte_buffer{payload.begin(), payload.end()}};
+    result->emplace<http::response>(
+      code, std::move(fields), byte_buffer{payload.begin(), payload.end()});
     down->shutdown();
-    *result = std::move(resp);
+    stop_pending_writes();
     return static_cast<ptrdiff_t>(payload.size());
   }
 
 private:
+  // Defer closing until the manager finishes the read event.
+  void stop_pending_writes() {
+    if (!down)
+      return;
+    auto* mgr = down->manager();
+    if (!mgr->disposed() && mgr->is_writing()) {
+      mgr->deregister_writing();
+      mgr->schedule_fn([mgr] { mgr->handle_error(sec::connection_closed); });
+    }
+  }
+
   caf::error send_request() {
     auto path = config_->endpoint.path_query_fragment();
     if (path.empty()) {
@@ -174,6 +195,11 @@ sync_client_factory::result_t send_request(const_sync_client_config_ptr config,
   if (!endpoint.valid() || endpoint.scheme().empty()) {
     return result_t{unexpect, sec::invalid_argument,
                     "HTTP client requires a valid URI endpoint"};
+  }
+  auto timeout = config->request_timeout;
+  if (timeout < timespan::zero()) {
+    return result_t{unexpect, sec::invalid_argument,
+                    "request timeout must not be negative"};
   }
   // Get host and port for the TCP connection.
   auto auth = endpoint.authority();
@@ -230,6 +256,7 @@ sync_client_factory::result_t send_request(const_sync_client_config_ptr config,
   if (!maybe_fd) {
     return result_t{unexpect, std::move(maybe_fd.error())};
   }
+  auto guard = make_socket_guard(*maybe_fd);
   // Wrap the socket into an SSL connection if needed.
   std::variant<stream_socket, ssl::connection> conn{*maybe_fd};
   if (ctx) {
@@ -255,15 +282,28 @@ sync_client_factory::result_t send_request(const_sync_client_config_ptr config,
   };
   auto transport = make_transport();
   transport->active_policy().connect();
+  auto start = std::chrono::steady_clock::now();
   auto mpx = multiplexer::make(config->sys);
   if (auto err = mpx->init(); err.valid()) {
     return result_t{unexpect, std::move(err)};
   }
   mpx->set_thread_id();
   auto mgr = socket_manager::make(mpx.get(), std::move(transport));
+  guard.release();
   if (!mpx->start(mgr)) {
     return result_t{unexpect, sec::logic_error,
                     "failed to start socket manager"};
+  }
+  // Starting the manager buffers the entire request before the first write.
+  if (!is_infinite(timeout)) {
+    auto deadline = socket_manager::steady_time_point::max();
+    if (start <= deadline - timeout)
+      deadline = start + timeout;
+    auto expire = [mgr] { mgr->handle_error(sec::request_timeout); };
+    if (mgr->steady_time() >= deadline)
+      expire();
+    else
+      mgr->delay_until_fn(deadline, std::move(expire));
   }
   mpx->run();
   if (std::holds_alternative<http::response>(*res)) {
@@ -307,6 +347,12 @@ sync_client_factory_builder::retry_delay(timespan value) && {
 sync_client_factory_builder&&
 sync_client_factory_builder::connection_timeout(timespan value) && {
   config_->connection_timeout = value;
+  return std::move(*this);
+}
+
+sync_client_factory_builder&&
+sync_client_factory_builder::request_timeout(timespan value) && {
+  config_->request_timeout = value;
   return std::move(*this);
 }
 

@@ -30,10 +30,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <latch>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -306,7 +308,8 @@ public:
         if (tout > now) {
           namespace sc = std::chrono;
           auto ms = sc::duration_cast<sc::milliseconds>(tout - now).count();
-          timeout = std::max(1, static_cast<int>(ms));
+          timeout = static_cast<int>(
+            std::clamp<decltype(ms)>(ms, 1, std::numeric_limits<int>::max()));
         }
       }
       int presult =
